@@ -2,31 +2,31 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torchdiffeq import odeint
-import train.optim
+import math
 
 class Block(nn.Module):
     def __init__(self, width):
         super().__init__()
-        self.W =  nn.Linear(width, width)
+        self.W = nn.Linear(width, width)
         self.V = nn.Linear(width, width)
 
     def forward(self, h):
-        return F.tanh(h + self.V(F.tanh(self.W(h))))  
-    
+        return F.tanh(self.W(h))
+
 class SpaceTime(nn.Module):
     def __init__(self, width, depth):
         super().__init__()
         self.W = nn.Linear(3, width)
-        self.blocks = nn.ModuleList([Block(width) for _ in range(depth)])
+        self.blocks = nn.ModuleList([Block(width) for _ in range(depth-1)])
         self.V = nn.Linear(width, 2)
-        
+        nn.init.zeros_(self.V.bias)
+
+
     def forward(self, TXY):
-        h = F.tanh(self.W(TXY) )
+        h = F.tanh(self.W(TXY))
         for block in self.blocks:
             h = block(h)
         return self.V(h)
-    
-##########################################################################################
 
 class Velocity(nn.Module):
     def __init__(self, width, depth):
@@ -37,7 +37,8 @@ class Velocity(nn.Module):
         out = self.space_time(TXY)
         return out
     
-##########################################################################################
+################################################################################################
+    
 class ODE(nn.Module):
     def __init__(self, velocity):
         super().__init__()
@@ -53,7 +54,7 @@ class ODE(nn.Module):
         if torch.allclose(t, t0):
             A = XY
         else:
-            A = odeint(self.func, XY, t_array, method="euler", options={"step_size":0.05})[-1]
+            A = odeint(self.func, XY, t_array, method="euler", options={"step_size":0.03})[-1]
         return A
     
     def forward(self, TXY):

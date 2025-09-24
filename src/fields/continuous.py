@@ -10,7 +10,7 @@ import gpytorch
 
 class VectorField:
     def __init__(self):
-        self.velocity = models.neural_flow.Velocity(width=32, depth=4)
+        self.velocity = models.neural_flow.Velocity(width=32, depth=3)
         self.ode = models.neural_flow.ODE(self.velocity)
         self.gp = models.gp.TransportGP(self.ode)
     
@@ -47,63 +47,23 @@ class VectorField:
         UV_scaled = vector_field.UV_scaled
         train.optim.mse_vector(TXY_scaled, UV_scaled, self.velocity, batch_size, epochs)
         
-    def train_gp(self, dvf, scalar_field, batch_size=1000, epochs=10):
-        self.gp = models.gp.TransportGP(self.ode)
-
+    def train_gp(self, dvf, scalar_field, batch_size=1000, epochs=10, initial=True):
         TXY_scaled = scalar_field.coord_field.TXY_scaled
         Z_scaled = scalar_field.Z_scaled
         
-        T = TXY_scaled[..., 0]  
-        idx = torch.nonzero(T == 0.0, as_tuple=True)[0]  
+        if initial:
+            T = TXY_scaled[..., 0]  
+            idx = torch.nonzero(T == 0.0, as_tuple=True)[0]  
+            TXY_scaled = TXY_scaled[idx]
+            Z_scaled = Z_scaled[idx]
         
-        TXY_scaled = TXY_scaled[idx]
-        Z_scaled = Z_scaled[idx]
-        train.optim.mle(TXY_scaled, Z_scaled, self.gp, batch_size, epochs, self, dvf)
+        train.optim.mle(TXY_scaled, Z_scaled, self.gp, batch_size, epochs, self, dvf, train_gp=True)
         
     def train_flow(self, dvf, scalar_field, batch_size=1000, epochs=10):
         TXY_scaled = scalar_field.coord_field.TXY_scaled
         Z_scaled = scalar_field.Z_scaled
         
-        mean = self.gp.mean.constant.item()
-        sigma2 = self.gp.kernel.kernel.outputscale.item()
-        ls = self.gp.kernel.kernel.base_kernel.lengthscale[0].detach()
-        tau2 = self.gp.likelihood.noise.item()
-        
-        upper_out = sigma2 + 0.0001
-        lower_out = sigma2 - 0.0001
-        
-        upper_noise = tau2 + 0.0001
-        lower_noise = tau2 - 0.0001
-        
-        upper_mean = mean + 0.0001
-        lower_mean = mean - 0.0001
-        
-        upper_ls = ls + torch.tensor([0.0001, 0.0001, 0.0001]) 
-        lower_ls = ls - torch.tensor([0.0001, 0.0001, 0.0001]) 
-        
-        self.gp.kernel.kernel = gpytorch.kernels.ScaleKernel(gpytorch.kernels.keops.MaternKernel(
-            nu=2.5,
-            ard_num_dims=3,
-            lengthscale_constraint=gpytorch.constraints.Interval(
-                lower_bound=lower_ls,
-                upper_bound=upper_ls,
-            )),  outputscale_constraint=gpytorch.constraints.Interval(lower_bound=lower_out, upper_bound=upper_out)
-        )
-        self.gp.kernel.kernel.base_kernel.lengthscale[0] = ls
-        self.gp.kernel.kernel.outputscale = torch.tensor(sigma2)
-        self.gp.likelihood = gpytorch.likelihoods.GaussianLikelihood(
-            noise_constraint=gpytorch.constraints.Interval(
-                lower_noise, upper_noise
-            )
-        )
-        self.gp.likelihood.noise = torch.tensor(tau2)
-        self.gp.mean = gpytorch.means.ConstantMean(
-            constant_constraint=gpytorch.constraints.Interval(
-               lower_mean, upper_mean
-            )
-        )
-        self.gp.mean.constant = torch.tensor(mean)
-        train.optim.mle(TXY_scaled, Z_scaled, self.gp, batch_size, epochs, self, dvf)
+        train.optim.mle(TXY_scaled, Z_scaled, self.gp, batch_size, epochs, self, dvf, train_gp=False)
 
     def RMSE(self, vector_field):
         device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")

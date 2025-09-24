@@ -34,23 +34,30 @@ class CoordField:
         TXY_scaled = torch.cat([T_scaled, XY_scaled], dim=-1)
         return TXY_scaled
     
+    
+    
 
 class ScalarField:
     def __init__(self, coord_field, Z=None):
         self.coord_field = coord_field
         self.Z = Z
+        self.Z_scaled
         
     @property
     def Z_mean(self):
-        return self.Z.mean()
+        T = self.coord_field.TXY_scaled[..., 0]  
+        idx = torch.nonzero(T == 0.0, as_tuple=True)[0]  
+        return self.Z[idx].mean()
 
     @property
     def Z_scale(self):
-        return self.Z.std(unbiased=False)
+        T = self.coord_field.TXY_scaled[..., 0]  
+        idx = torch.nonzero(T == 0.0, as_tuple=True)[0]  
+        return self.Z[idx].std(unbiased=False)
 
     @property
     def Z_scaled(self):
-        return (self.Z - self.Z_mean) / self.Z_scale
+        return  (self.Z - self.Z_mean) / self.Z_scale
     
     
     def simulate_from_prior(self, flow = None):
@@ -62,14 +69,15 @@ class ScalarField:
         TXY_scaled = self.coord_field.TXY_scaled.to(device)
         with gpytorch.settings.fast_computations(log_prob=False,
                                             covar_root_decomposition=False,
-                                            solves=False):
-            with gpytorch.settings.prior_mode(True):
+                                            solves=False),\
+             gpytorch.settings.prior_mode(True):
                 Z = gp(TXY_scaled).sample()
         gp.to("cpu")
         return Z.to("cpu")
 
     def plot(self):
         return utils.plot.scalar_field(self.coord_field.TXY, self.Z_scaled, self.coord_field.proj, extent=self.coord_field.extent)
+
 
 
 class VectorField:
