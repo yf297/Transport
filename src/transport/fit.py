@@ -2,7 +2,6 @@
 
 import math
 
-import gpytorch
 import torch
 
 from .gp import exact
@@ -18,9 +17,6 @@ _NOISE_STOP_SHARE = 0.8
 
 # The decay ends at this fraction of the learning rate.
 _FINAL_FACTOR = 1 / 15
-
-# The reported loss is the mean over at most this many fixed batches.
-_REPORT_BATCHES = 5
 
 
 def _decay(step, stop, max_steps):
@@ -67,12 +63,12 @@ def _set_gp_rates(optimizer, step, max_steps, lr_flow, lr_covariance, lr_noise):
     )
 
 
-def _fixed_batches(count, batch_size, device):
-    """Return the row batches of the reported loss, the same in every run."""
-    generator = torch.Generator()
-    generator.manual_seed(0)
-    rows = torch.randperm(count, generator=generator).to(device)
-    return rows.split(batch_size)[:_REPORT_BATCHES]
+def _report_rates(optimizer):
+    """Print the current learning rate of each group of parameters."""
+    rates = []
+    for group in optimizer.param_groups:
+        rates.append(f"{group['name']} {group['lr']:.2g}")
+    print(f"  Learning rates: {', '.join(rates)}")
 
 
 def _quantity(value, units):
@@ -96,9 +92,17 @@ def _report_error(velocity, reference, device):
 
 def _report_gp(gp, scalar):
     """Print the parameters of the GP in the units of the data."""
-    length = _quantity(gp.lengthscale, scalar.points.length_units)
-    if scalar.points.length_units == "m":
-        length = _quantity(gp.lengthscale / KM, "km")
+    # Low and high are the 5th and 95th percentiles over the points of the scalar.
+    levels = torch.tensor([0.05, 0.5, 0.95])
+    lengthscales = gp.lengthscale_sample(scalar.points).values
+    low, median, high = torch.quantile(lengthscales, levels).tolist()
+    length_units = scalar.points.length_units
+    if length_units == "m":
+        low = low / KM
+        median = median / KM
+        high = high / KM
+        length_units = "km"
+    length = f"low {low:.4g}, median {median:.4g}, high {_quantity(high, length_units)}"
     time = _quantity(gp.time_lengthscale, scalar.points.time_units)
     if scalar.points.time_units == "s":
         time = _quantity(gp.time_lengthscale / HOUR, "hours")
@@ -108,22 +112,6 @@ def _report_gp(gp, scalar):
     print(f"  Noise standard deviation: {_quantity(noise_deviation, scalar.units)}")
     print(f"  Lengthscale: {length}")
     print(f"  Time lengthscale: {time}")
-
-
-def _gp_loss(gp, mll, TXY, Z):
-    """Return the negative log likelihood per point of `Z` at `TXY`."""
-    # In training mode GPyTorch only accepts its stored training inputs.
-    gp.set_train_data(TXY, Z, strict=False)
-    return -mll(gp(TXY), Z)
-
-
-def _fixed_loss(gp, mll, TXY, Z, batches):
-    """Return the mean negative log likelihood per point over fixed batches."""
-    total = 0.0
-    with torch.no_grad():
-        for rows in batches:
-            total = total + _gp_loss(gp, mll, TXY[rows], Z[rows]).item()
-    return total / len(batches)
 
 
 def _velocity_loss(velocity, TXY, UV):
@@ -155,35 +143,34 @@ def fit_scalar(
     Z = gp.standardize(scalar.values).to(device)
     if batch_size is None:
         batch_size = len(Z)
-    report_batches = _fixed_batches(len(Z), batch_size, device)
 
     gp.to(device)
     gp.train()
-    mll = gpytorch.mlls.ExactMarginalLogLikelihood(gp.likelihood, gp)
     optimizer = torch.optim.Adam(
         [
-            {"params": gp.flow.parameters()},
-            {"params": gp.covar_module.parameters()},
-            {"params": gp.likelihood.parameters()},
+            {"params": gp.flow.parameters(), "name": "flow"},
+            {"params": gp.covar_module.parameters(), "name": "covariance"},
+            {"params": gp.likelihood.parameters(), "name": "noise"},
         ]
     )
 
     try:
         with exact():
             for step in range(max_steps + 1):
+                _set_gp_rates(optimizer, step, max_steps, lr_flow, lr_covariance, lr_noise)
                 # Step 0 only reports the starting values.
                 if step > 0:
-                    _set_gp_rates(optimizer, step, max_steps, lr_flow, lr_covariance, lr_noise)
                     optimizer.zero_grad()
                     for batch in range(batches_per_step):
                         rows = torch.randperm(len(Z), device=device)[:batch_size]
-                        loss = _gp_loss(gp, mll, TXY[rows], Z[rows]) / batches_per_step
+                        loss = gp.loss(TXY[rows], Z[rows]) / batches_per_step
                         loss.backward()
                     optimizer.step()
 
                 if log_every and (step % log_every == 0 or step == max_steps):
-                    loss = _fixed_loss(gp, mll, TXY, Z, report_batches)
+                    loss = gp.negative_log_likelihood(scalar, batch_size, device)
                     print(f"Step {step}")
+                    _report_rates(optimizer)
                     print(f"  Negative log likelihood per point: {loss:.4g}")
                     _report_gp(gp, scalar)
                     if reference is not None:
@@ -218,14 +205,14 @@ def fit_velocity(
 
     velocity.to(device)
     velocity.train()
-    optimizer = torch.optim.Adam(velocity.parameters())
+    optimizer = torch.optim.Adam([{"params": velocity.parameters(), "name": "velocity"}])
 
     try:
         for step in range(max_steps + 1):
+            for group in optimizer.param_groups:
+                group["lr"] = _ramped_rate(lr, step, max_steps)
             # Step 0 only reports the starting values.
             if step > 0:
-                for group in optimizer.param_groups:
-                    group["lr"] = _ramped_rate(lr, step, max_steps)
                 optimizer.zero_grad()
                 rows = torch.randperm(len(UV), device=device)[:batch_size]
                 loss = _velocity_loss(velocity, TXY[rows], UV[rows])
@@ -234,6 +221,7 @@ def fit_velocity(
 
             if log_every and (step % log_every == 0 or step == max_steps):
                 print(f"Step {step}")
+                _report_rates(optimizer)
                 _report_error(velocity, sample, device)
                 print(flush=True)
     finally:

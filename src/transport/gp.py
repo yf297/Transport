@@ -6,6 +6,13 @@ import gpytorch
 import torch
 from torch import nn
 
+from .samples import ScalarSample
+
+# A likelihood in batches is the mean over at most this many of them.
+_MAX_BATCHES = 5
+# The width of the hidden layer of the lengthscale network.
+_LENGTHSCALE_HIDDEN = 16
+
 
 def exact():
     """Return the setting that makes GPyTorch compute the likelihood exactly."""
@@ -18,11 +25,14 @@ def exact():
 
 
 class SpaceTimeMatern(gpytorch.kernels.Kernel):
-    """Matérn kernel of one distance over rows of (time, x, y).
+    """Matérn kernel over rows of (time, x, y), with a lengthscale that varies with position.
 
-    The distance divides a difference in time by `time_lengthscale` and a difference in
-    position by `lengthscale`. Both are starting values in model units, and
-    `lengthscales` holds their current values. `smoothness` is 0.5, 1.5 or 2.5.
+    Every row has its own position lengthscale, which is `lengthscale` times the
+    exponential of a small network of (x, y). A pair of rows uses the root mean square
+    of its two lengthscales, and a factor lowers its covariance when the two differ, as
+    in Paciorek and Schervish (2006). Time has the single `time_lengthscale`. Both
+    arguments are starting values in model units, and `lengthscales` holds their current
+    values. `smoothness` is 0.5, 1.5 or 2.5.
     """
 
     def __init__(self, smoothness, lengthscale, time_lengthscale):
@@ -36,19 +46,43 @@ class SpaceTimeMatern(gpytorch.kernels.Kernel):
         raw = nn.Parameter(positive.inverse_transform(start))
         self.register_parameter("raw_lengthscales", raw)
         self.register_constraint("raw_lengthscales", positive)
+        # The base lengthscale sets the overall level, so the output needs no bias.
+        output = nn.Linear(_LENGTHSCALE_HIDDEN, 1, bias=False)
+        # A zero output keeps the position lengthscale at its starting value everywhere.
+        nn.init.zeros_(output.weight)
+        self.net = nn.Sequential(nn.Linear(2, _LENGTHSCALE_HIDDEN), nn.Tanh(), output)
 
     @property
     def lengthscales(self):
-        """The lengthscale of time and the lengthscale of position, `(2,)`."""
+        """The lengthscale of time and the base lengthscale of position, `(2,)`."""
         return self.raw_lengthscales_constraint.transform(self.raw_lengthscales)
+
+    def position_lengthscale(self, XY):
+        """Return the position lengthscale `(N,)` at positions `XY (N, 2)`."""
+        factor = torch.exp(self.net(XY)[..., 0])
+        return self.lengthscales[1] * factor
 
     def forward(self, x1, x2, diag=False, **params):
         """Return the covariance between the rows of `x1` and the rows of `x2`."""
-        time_scale = self.lengthscales[0]
-        position_scale = self.lengthscales[1]
-        # x and y share the position lengthscale.
-        scales = torch.stack((time_scale, position_scale, position_scale))
-        distance = self.covar_dist(x1 / scales, x2 / scales, diag=diag, **params)
+        T1 = x1[..., 0]
+        T2 = x2[..., 0]
+        XY1 = x1[..., 1:]
+        XY2 = x2[..., 1:]
+        scale1 = self.position_lengthscale(XY1)
+        scale2 = self.position_lengthscale(XY2)
+        if not diag:
+            # Every row of `x1` meets every row of `x2`.
+            T1 = T1[..., :, None]
+            T2 = T2[..., None, :]
+            scale1 = scale1[..., :, None]
+            scale2 = scale2[..., None, :]
+        # A pair of rows uses the mean of its two squared lengthscales.
+        pair = (scale1.square() + scale2.square()) / 2
+        time_gap = (T1 - T2) / self.lengthscales[0]
+        position_gap = self.covar_dist(XY1, XY2, diag=diag, square_dist=True, **params)
+        squared = time_gap.square() + position_gap / pair
+        # The floor keeps the gradient of the square root finite where the distance is zero.
+        distance = squared.clamp_min(1e-30).sqrt()
         scaled = math.sqrt(2 * self.smoothness) * distance
         if self.smoothness == 0.5:
             polynomial = 1.0
@@ -56,7 +90,9 @@ class SpaceTimeMatern(gpytorch.kernels.Kernel):
             polynomial = 1.0 + scaled
         else:
             polynomial = 1.0 + scaled + scaled.square() / 3
-        return polynomial * torch.exp(-scaled)
+        # This factor is 1 when the two lengthscales agree and smaller when they differ.
+        agreement = scale1 * scale2 / pair
+        return agreement * polynomial * torch.exp(-scaled)
 
 
 class TransportGP(gpytorch.models.ExactGP):
@@ -65,6 +101,9 @@ class TransportGP(gpytorch.models.ExactGP):
     The arguments are in the units of the data. `smoothness` is 0.5, 1.5 or 2.5, and it
     and `mean` stay fixed. The others are starting values that the fit trains, and the
     properties of the same names return their current values.
+
+    The lengthscale starts at `lengthscale` everywhere. The fit trains a small network
+    that lets it vary with the position at time zero, and `lengthscale_sample` returns it.
     """
 
     def __init__(
@@ -99,11 +138,6 @@ class TransportGP(gpytorch.models.ExactGP):
         return self.covar_module.outputscale.item() * self.spread**2
 
     @property
-    def lengthscale(self):
-        """The lengthscale of the positions at time zero, in the units of the points."""
-        return self.matern.lengthscales[1].item() * self.flow.scaling.length_scale
-
-    @property
     def time_lengthscale(self):
         """The lengthscale in time, in the time units of the points."""
         return self.matern.lengthscales[0].item() * self.flow.scaling.time_scale
@@ -112,6 +146,17 @@ class TransportGP(gpytorch.models.ExactGP):
     def noise_variance(self):
         """The variance of the noise, in squared units."""
         return self.likelihood.noise.item() * self.spread**2
+
+    def lengthscale_sample(self, points):
+        """Return the lengthscale at `points` as a scalar sample in their length units."""
+        device = self.matern.raw_lengthscales.device
+        TXY = self.flow.scaling.to_model(points).to(device)
+        with torch.no_grad():
+            # The lengthscale belongs to the parcel, so it is read at the position at time zero.
+            lagrangian = self.flow.evaluate(TXY)
+            lengthscale = self.matern.position_lengthscale(lagrangian[:, 1:])
+        values = self.flow.scaling.length_scale * lengthscale.cpu()
+        return ScalarSample(points, values, points.length_units)
 
     def standardize(self, values):
         """Return scalar `values (N,)` in model units."""
@@ -123,3 +168,38 @@ class TransportGP(gpytorch.models.ExactGP):
         mean = self.mean_module(inputs)
         covariance = self.covar_module(inputs)
         return gpytorch.distributions.MultivariateNormal(mean, covariance)
+
+    def loss(self, TXY, Z):
+        """Return the negative log likelihood per point of `Z` at `TXY`, in model units."""
+        # In training mode GPyTorch only accepts its stored training inputs.
+        self.set_train_data(TXY, Z, strict=False)
+        mll = gpytorch.mlls.ExactMarginalLogLikelihood(self.likelihood, self)
+        return -mll(self(TXY), Z)
+
+    def negative_log_likelihood(self, scalar, batch_size=None, device="cpu"):
+        """Return the negative log likelihood per point of a scalar sample.
+
+        None for `batch_size` takes all points at once, which is exact. Otherwise it is
+        the mean over a few random batches, the same ones in every call.
+        """
+        TXY = self.flow.scaling.to_model(scalar.points).to(device)
+        Z = self.standardize(scalar.values).to(device)
+        if batch_size is None:
+            batch_size = len(Z)
+        generator = torch.Generator()
+        generator.manual_seed(0)
+        rows = torch.randperm(len(Z), generator=generator).to(device)
+        batches = rows.split(batch_size)[:_MAX_BATCHES]
+
+        home = self.matern.raw_lengthscales.device
+        self.to(device)
+        self.train()
+        total = 0.0
+        try:
+            with exact(), torch.no_grad():
+                for batch in batches:
+                    total = total + self.loss(TXY[batch], Z[batch]).item()
+        finally:
+            # The GP goes back to where it was, even when the computation fails.
+            self.to(home)
+        return total / len(batches)

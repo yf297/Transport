@@ -200,7 +200,9 @@ class Drift:
             velocity, variance = _fit_windows(gp, TXY[rows], Z[rows], max_steps, lr)
             velocities.append(velocity.cpu())
             variances.append(variance.cpu())
-            print(f"Fitted {start + len(rows)} of {len(centers)} windows", flush=True)
+            # Each count overwrites the last one, so the progress stays on one line.
+            print(f"\rFitted {start + len(rows)} of {len(centers)} windows", end="", flush=True)
+        print()
 
         speed_scale = self.scaling.speed_scale
         self.points = points.replace(points.TXY[centers], grid=centers_grid)

@@ -1,5 +1,8 @@
 """GOES-16 ABI band imagery and derived motion winds, in the satellite's own projection."""
 
+import contextlib
+import io
+
 import goes2go
 
 # Importing metpy registers the `.metpy` accessor used in `load`.
@@ -26,15 +29,17 @@ def _path(file):
 
 def _files(start, end, product, band):
     """Download and list the CONUS `product` files for `band` between `start` and `end`."""
-    return goes2go.data.goes_timerange(
-        start=start,
-        end=end,
-        satellite="goes16",
-        product=product,
-        bands=band,
-        return_as="filelist",
-        verbose=False,
-    )
+    # goes2go prints a line for every download, even when it is not verbose.
+    with contextlib.redirect_stdout(io.StringIO()):
+        return goes2go.data.goes_timerange(
+            start=start,
+            end=end,
+            satellite="goes16",
+            product=product,
+            bands=band,
+            return_as="filelist",
+            verbose=False,
+        )
 
 
 def _project_vectors(proj, lon, lat, u, v):

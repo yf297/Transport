@@ -39,9 +39,16 @@ def load(date, hours, level, center, side, factor=1):
     run = pd.Timestamp(date) - pd.Timedelta(hours=1)
     parts = []
     for frame in range(hours + 1):
-        forecast = herbie.Herbie(run, model="hrrr", product="prs", fxx=frame + 1)
+        forecast = herbie.Herbie(
+            run,
+            model="hrrr",
+            product="prs",
+            fxx=frame + 1,
+            verbose=False,
+        )
         path = forecast.download(search)
-        part = xr.open_dataset(path, engine="cfgrib")
+        # Without an explicit choice for time differences, xarray warns on every file.
+        part = xr.open_dataset(path, engine="cfgrib", decode_timedelta=True)
         parts.append(part.expand_dims(time=[frame]))
     ds = xr.concat(parts, "time")
     ds = ds.isel(y=slice(None, None, -1))
