@@ -32,7 +32,3 @@ class Scaling:
         T = (points.T - self.start) / self.time_scale
         XY = (points.XY - self.center) / self.length_scale
         return torch.cat((T[:, None], XY), dim=-1)
-
-    def positions(self, XY):
-        """Return model positions `XY (N, 2)` in the units of the points."""
-        return XY * self.length_scale + self.center

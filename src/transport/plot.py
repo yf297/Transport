@@ -26,7 +26,7 @@ _ARROW_COLOR = "#f2f8ff"
 _ARROW_WIDTH = 0.0032
 # The reference arrow sits on the white page, so it is drawn dark.
 _KEY_COLOR = "#14213d"
-# Scalar panels draw one circle per point, in colors that are all far from the map's blues.
+# Scalar panels draw an image, in colors that are all far from the map's blues.
 _SCALAR_CMAP = "YlOrRd"
 # About this many arrows fit across the longer side of a panel.
 _ARROWS_ACROSS = 13
@@ -105,21 +105,28 @@ def _frame(sample, time):
     return sample.points.XY[inside].numpy(), sample.values[inside].numpy()
 
 
-def _draw_scalar(ax, scalar, time, norm, circle_size):
-    """Draw a scalar sample at `time` as one circle per point and return the circles."""
+def _draw_scalar(ax, scalar, time, norm):
+    """Draw a gridded scalar sample at `time` as an image and return it."""
+    grid = scalar.points.grid
+    if grid is None:
+        raise ValueError("A scalar sample must be on a regular grid to be drawn as an image.")
     XY, values = _frame(scalar, time)
-    finite = np.isfinite(values)
-    # Called on the plain Matplotlib axes, so that Cartopy does not transform the circles.
-    return matplotlib.axes.Axes.scatter(
+    n_y = grid[1]
+    n_x = grid[2]
+    # A frame is n_y rows of n_x points, with x varying fastest.
+    x = XY[:n_x, 0]
+    y = XY[::n_x, 1]
+    image = values.reshape(n_y, n_x)
+    # Called on the plain Matplotlib axes, so that Cartopy does not transform the image.
+    return matplotlib.axes.Axes.pcolormesh(
         ax,
-        XY[finite, 0],
-        XY[finite, 1],
-        c=values[finite],
-        # Matplotlib takes a marker's area, in points squared.
-        s=circle_size**2,
+        x,
+        y,
+        image,
+        # Each value fills the cell around its own grid point.
+        shading="nearest",
         cmap=_SCALAR_CMAP,
         norm=norm,
-        linewidths=0,
         rasterized=True,
         zorder=1,
     )
@@ -277,7 +284,7 @@ def _panels(shown, columns, extent):
     return fig, axes
 
 
-def _draw_column(axes, shown, time, titles, extent, circle_size):
+def _draw_column(axes, shown, time, titles, extent):
     """Draw every sample at `time` down a column of axes and return what was drawn."""
     high_speed = _high_speed(_velocities(shown))
     drawn = []
@@ -298,18 +305,17 @@ def _draw_column(axes, shown, time, titles, extent, circle_size):
             drawn.append(_draw_velocity(ax, sample, time, extent, high_speed))
         else:
             norm = _scalar_norm(sample)
-            drawn.append(_draw_scalar(ax, sample, time, norm, circle_size))
+            drawn.append(_draw_scalar(ax, sample, time, norm))
     return drawn
 
 
-def samples(*shown, times=(0, -1), titles=None, extent=None, circle_size=1.5):
+def samples(*shown, times=(0, -1), titles=None, extent=None):
     """Plot samples at the chosen times, one row per sample and one column per time.
 
-    A scalar is one circle per point, `circle_size` points wide in every panel, where a
-    point is 1/72 of an inch. Velocities are arrows whose length is the square root of
-    the speed. `times` is one frame number of the
-    first sample or several, where 0 is the first time and -1 the last, and every sample
-    must have those times. `extent` fixes the region (left, right, bottom, top), which
+    A scalar must be on a regular grid and is an image. Velocities are arrows whose
+    length is the square root of the speed. `times` is one frame number of the first
+    sample or several, where 0 is the first time and -1 the last, and every sample must
+    have those times. `extent` fixes the region (left, right, bottom, top), which
     otherwise covers every sample.
     """
     if extent is None:
@@ -317,23 +323,23 @@ def samples(*shown, times=(0, -1), titles=None, extent=None, circle_size=1.5):
     shown_times = _times(shown[0], times)
     fig, axes = _panels(shown, len(shown_times), extent)
     for column, time in enumerate(shown_times):
-        _draw_column(axes[:, column], shown, time, titles, extent, circle_size)
+        _draw_column(axes[:, column], shown, time, titles, extent)
     plt.close(fig)
     return fig
 
 
-def video(*shown, titles=None, extent=None, circle_size=1.5):
+def video(*shown, titles=None, extent=None):
     """Animate samples through every time of the first one, one row per sample.
 
     The result shows as a player in a notebook, and `save("name.gif")` writes a file.
-    `titles`, `extent` and `circle_size` are as in `samples`.
+    `titles` and `extent` are as in `samples`.
     """
     if extent is None:
         extent = _extent(shown)
     fig, axes = _panels(shown, 1, extent)
     frames = []
     for time in shown[0].points.T.unique().tolist():
-        frames.append(_draw_column(axes[:, 0], shown, time, titles, extent, circle_size))
+        frames.append(_draw_column(axes[:, 0], shown, time, titles, extent))
     animation = matplotlib.animation.ArtistAnimation(fig, frames, interval=_FRAME_MILLISECONDS)
     plt.close(fig)
     return animation

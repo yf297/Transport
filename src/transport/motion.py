@@ -75,14 +75,6 @@ class Flow(nn.Module):
         """Return the Lagrangian coordinates `(N, 3)` of `TXY (N, 3)`."""
         raise NotImplementedError
 
-    def sample(self, points, device="cpu"):
-        """Return `points` in Lagrangian coordinates, in their units."""
-        lagrangian = _sample(self, points, device)
-        XY = self.scaling.positions(lagrangian[:, 1:])
-        # The times are copied, since converting them back could round them.
-        TXY = torch.cat((points.T[:, None], XY), dim=-1)
-        return points.replace(TXY, grid=None)
-
 
 class IntegratedFlow(Flow):
     """The flow of a velocity, by solving the ODE back to time zero."""
