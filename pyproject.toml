@@ -1,0 +1,50 @@
+[project]
+name = "transport"
+version = "0.1.0"
+description = "Learn a velocity field from a scalar field it transports"
+requires-python = ">=3.10"
+dependencies = [
+    "cartopy",
+    "cfgrib",
+    "goes2go",
+    "gpytorch",
+    "herbie-data",
+    "matplotlib",
+    "metpy",
+    "numpy",
+    "pandas",
+    "pyproj",
+    "scipy",
+    "torch",
+    "torchdiffeq",
+    "xarray",
+]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["scratch"]
+
+[tool.ruff.lint]
+# Errors, unused names, import order, naming, docstrings and quotes.
+select = ["E", "F", "W", "I", "N", "D", "Q"]
+ignore = [
+    "D105", # Docstrings on methods such as __sub__.
+    "D107", # Docstrings on __init__, which the class docstring covers.
+    "N802", # The property T.
+    "N803", # Capitalized arguments TXY, XY, T, Z and UV.
+    "N806", # Capitalized variables TXY, XY, T, Z and UV.
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+"*.ipynb" = ["D"]
