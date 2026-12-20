@@ -1,4 +1,4 @@
-"""HRRR forecasts via Herbie: dew point and wind at any pressure level."""
+"""HRRR forecasts via Herbie: dew point or water vapor, and wind, at any pressure level."""
 
 import cartopy.crs as ccrs
 import herbie
@@ -17,6 +17,12 @@ LAMBERT = ccrs.LambertConformal(
     globe=ccrs.Globe(semimajor_axis=6371229, semiminor_axis=6371229),
 )
 
+# The name of each scalar in the HRRR files, and then in the loaded dataset.
+_SCALARS = {
+    "dewpoint": ("DPT", "dpt"),
+    "water_vapor": ("SPFH", "q"),
+}
+
 
 def _tensor(array):
     """Convert a NumPy array to a float32 tensor."""
@@ -24,8 +30,8 @@ def _tensor(array):
     return torch.tensor(array.copy(), dtype=torch.float32)
 
 
-def load(date, hours, level, center, side, factor=1):
-    """Load dew point and wind valid at `date` and every hour after it for `hours` hours.
+def load(date, hours, level, center, side, factor=1, variable="dewpoint"):
+    """Load a scalar and the wind at `date` and every hour after it for `hours` hours.
 
     Every frame is a forecast from the run that starts an hour before `date`, so none
     is that run's analysis.
@@ -33,9 +39,16 @@ def load(date, hours, level, center, side, factor=1):
     Both samples share a grid, a square `side` km wide on the map, centered on
     `center` as (longitude, latitude) in degrees, keeping every `factor`-th grid point
     along x and y. `level` is in millibars.
+
+    The scalar is chosen by `variable`: "dewpoint" is the dew point, and "water_vapor"
+    is the specific humidity in grams of water vapor per kilogram of air.
     """
-    # The pressure-level product includes dew point and wind at each level.
-    search = f":(?:DPT|UGRD|VGRD):{level} mb:"
+    if variable not in _SCALARS:
+        raise ValueError(f"variable must be one of {list(_SCALARS)}, not {variable!r}.")
+    file_name, dataset_name = _SCALARS[variable]
+
+    # The pressure-level product includes both scalars and the wind at each level.
+    search = f":(?:{file_name}|UGRD|VGRD):{level} mb:"
     run = pd.Timestamp(date) - pd.Timedelta(hours=1)
     parts = []
     for frame in range(hours + 1):
@@ -81,12 +94,16 @@ def load(date, hours, level, center, side, factor=1):
         proj=LAMBERT,
         origin=pd.Timestamp(date),
     )
-    Z = _tensor(ds.dpt.values).reshape(-1)
+    Z = _tensor(ds[dataset_name].values).reshape(-1)
     u = _tensor(ds.u.values)
     v = _tensor(ds.v.values)
     UV = torch.stack((u, v), dim=-1).reshape(-1, 2)
-    Z_units = readable_units(ds.dpt.attrs.get("units"))
+    Z_units = readable_units(ds[dataset_name].attrs.get("units"))
+    if variable == "water_vapor":
+        # The files use kg/kg, which makes the values too small to read or fit easily.
+        Z = 1000 * Z
+        Z_units = "g/kg"
     UV_units = readable_units(ds.u.attrs.get("units"))
-    dewpoint = ScalarSample(points, Z, Z_units)
+    scalar = ScalarSample(points, Z, Z_units)
     wind = VelocitySample(points, UV, UV_units)
-    return dewpoint, wind
+    return scalar, wind

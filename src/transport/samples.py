@@ -194,3 +194,15 @@ class VelocitySample(Sample):
     def speed(self):
         """Return the speed as a scalar sample."""
         return ScalarSample(self.points, self.values.norm(dim=-1), self.units)
+
+    def frame_means(self):
+        """Return a sample where every velocity is the mean velocity of its frame.
+
+        As an estimate of this sample it is a baseline: one that does worse tells less
+        than the mean wind.
+        """
+        means = torch.empty_like(self.values)
+        for time in self.points.T.unique():
+            inside = self.points.T == time
+            means[inside] = self.values[inside].mean(dim=0)
+        return self.replace(self.points, means)

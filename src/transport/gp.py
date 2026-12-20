@@ -193,21 +193,21 @@ class TransportGP(gpytorch.models.ExactGP):
         hold every point in model units.
         """
         # The tables stay on the CPU, and only the lines of this batch are moved.
-        present = neighbors.present[rows.cpu()].to(TXY.device)
+        real = neighbors.real[rows.cpu()].to(TXY.device)
         neighbor_rows = neighbors.rows[rows.cpu()].to(TXY.device)
         # Each point comes last in its own group, after its neighbors.
         group = torch.cat((neighbor_rows, rows[:, None]), dim=1)
-        present = torch.cat((present, torch.ones_like(present[:, :1])), dim=1)
+        real = torch.cat((real, torch.ones_like(real[:, :1])), dim=1)
 
         # The flow is computed once for each point that appears in any group.
         needed, places = torch.unique(group, return_inverse=True)
         inputs = self.flow.evaluate(TXY[needed])[places]
         covariance = self.covar_module(inputs).to_dense()
         # Padding becomes independent values of 0 with variance 1, which changes nothing.
-        covariance = covariance * (present[:, :, None] & present[:, None, :])
-        diagonal = torch.where(present, self.likelihood.noise, 1.0)
+        covariance = covariance * (real[:, :, None] & real[:, None, :])
+        diagonal = torch.where(real, self.likelihood.noise, 1.0)
         factor = torch.linalg.cholesky(covariance + torch.diag_embed(diagonal))
-        values = torch.where(present, Z[group], 0.0)
+        values = torch.where(real, Z[group], 0.0)
         whitened = torch.linalg.solve_triangular(factor, values[:, :, None], upper=False)
 
         # The last entries hold each point's error and deviation given its neighbors.
