@@ -268,13 +268,21 @@ def _panels(shown, columns, extent):
         subplot_kw={"projection": shown[0].points.proj},
     )
     # The velocities share one arrow scale.
-    high_speed = _high_speed(_velocities(shown))
+    velocities = _velocities(shown)
+    high_speed = _high_speed(velocities)
+    # Rows without a color bar leave its space empty when other rows have one.
+    has_colorbar = len(velocities) < len(shown)
     for row, sample in enumerate(shown):
         for ax in axes[row]:
             _map(ax, sample.points.proj, extent)
         if isinstance(sample, VelocitySample):
             for ax in axes[row]:
                 _draw_key(ax, extent, high_speed, sample.units, 0.85, 1.04)
+            if has_colorbar:
+                # A hidden color bar takes the same space as a real one, so the maps line up.
+                colors = matplotlib.cm.ScalarMappable(cmap=_SCALAR_CMAP)
+                colorbar = fig.colorbar(colors, ax=axes[row], shrink=0.8)
+                colorbar.ax.set_visible(False)
         else:
             # The pointed ends mark that values beyond the range take the end colors.
             colors = matplotlib.cm.ScalarMappable(norm=_scalar_norm(sample), cmap=_SCALAR_CMAP)
