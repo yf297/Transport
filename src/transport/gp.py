@@ -169,18 +169,69 @@ class TransportGP(gpytorch.models.ExactGP):
         covariance = self.covar_module(inputs)
         return gpytorch.distributions.MultivariateNormal(mean, covariance)
 
-    def loss(self, TXY, Z):
-        """Return the negative log likelihood per point of `Z` at `TXY`, in model units."""
+    def loss(self, TXY, Z, rows, neighbors):
+        """Return the negative log likelihood per point of the points `rows`.
+
+        `TXY` and `Z` hold every point in model units. The likelihood is exact when
+        `neighbors` is None, and the Vecchia approximation otherwise.
+        """
+        if neighbors is None:
+            return self._exact_loss(TXY[rows], Z[rows])
+        return self._vecchia_loss(TXY, Z, rows, neighbors)
+
+    def _exact_loss(self, TXY, Z):
+        """Return the exact negative log likelihood per point of `Z` at `TXY`."""
         # In training mode GPyTorch only accepts its stored training inputs.
         self.set_train_data(TXY, Z, strict=False)
         mll = gpytorch.mlls.ExactMarginalLogLikelihood(self.likelihood, self)
         return -mll(self(TXY), Z)
 
-    def negative_log_likelihood(self, scalar, batch_size=None, device="cpu"):
+    def _vecchia_loss(self, TXY, Z, rows, neighbors):
+        """Return the Vecchia negative log likelihood per point, averaged over `rows`.
+
+        Each of those points is predicted from its neighbors among `TXY` and `Z`, which
+        hold every point in model units.
+        """
+        # The tables stay on the CPU, and only the lines of this batch are moved.
+        present = neighbors.present[rows.cpu()].to(TXY.device)
+        neighbor_rows = neighbors.rows[rows.cpu()].to(TXY.device)
+        # Each point comes last in its own group, after its neighbors.
+        group = torch.cat((neighbor_rows, rows[:, None]), dim=1)
+        present = torch.cat((present, torch.ones_like(present[:, :1])), dim=1)
+
+        # The flow is computed once for each point that appears in any group.
+        needed, places = torch.unique(group, return_inverse=True)
+        inputs = self.flow.evaluate(TXY[needed])[places]
+        covariance = self.covar_module(inputs).to_dense()
+        # Padding becomes independent values of 0 with variance 1, which changes nothing.
+        covariance = covariance * (present[:, :, None] & present[:, None, :])
+        diagonal = torch.where(present, self.likelihood.noise, 1.0)
+        factor = torch.linalg.cholesky(covariance + torch.diag_embed(diagonal))
+        values = torch.where(present, Z[group], 0.0)
+        whitened = torch.linalg.solve_triangular(factor, values[:, :, None], upper=False)
+
+        # The last entries hold each point's error and deviation given its neighbors.
+        error = whitened[:, -1, 0]
+        deviation = factor[:, -1, -1]
+        losses = 0.5 * error.square() + deviation.log() + 0.5 * math.log(2 * math.pi)
+        return losses.mean()
+
+    def negative_log_likelihood(
+        self,
+        scalar,
+        batch_size=None,
+        neighbors=None,
+        max_points=None,
+        device="cpu",
+    ):
         """Return the negative log likelihood per point of a scalar sample.
 
         None for `batch_size` takes all points at once, which is exact. Otherwise it is
         the mean over a few random batches, the same ones in every call.
+
+        With `neighbors` it is the Vecchia approximation over all points instead, and
+        `batch_size` only sets how many are computed at once. `max_points` then limits it
+        to that many random points, the same ones in every call.
         """
         TXY = self.flow.scaling.to_model(scalar.points).to(device)
         Z = self.standardize(scalar.values).to(device)
@@ -189,17 +240,24 @@ class TransportGP(gpytorch.models.ExactGP):
         generator = torch.Generator()
         generator.manual_seed(0)
         rows = torch.randperm(len(Z), generator=generator).to(device)
-        batches = rows.split(batch_size)[:_MAX_BATCHES]
+        if neighbors is None:
+            batches = rows.split(batch_size)[:_MAX_BATCHES]
+        else:
+            neighbors.check(scalar.points)
+            batches = rows[:max_points].split(batch_size)
 
         home = self.matern.raw_lengthscales.device
         self.to(device)
         self.train()
         total = 0.0
+        count = 0
         try:
             with exact(), torch.no_grad():
                 for batch in batches:
-                    total = total + self.loss(TXY[batch], Z[batch]).item()
+                    loss = self.loss(TXY, Z, batch, neighbors)
+                    total = total + len(batch) * loss.item()
+                    count = count + len(batch)
         finally:
             # The GP goes back to where it was, even when the computation fails.
             self.to(home)
-        return total / len(batches)
+        return total / count

@@ -15,6 +15,9 @@ _COVARIANCE_STOP_SHARE = 0.8
 _NOISE_WARM_SHARE = 0.125
 _NOISE_STOP_SHARE = 0.8
 
+# A report with neighbors scores at most this many points, which is enough to compare steps.
+_REPORT_POINTS = 1000
+
 # The decay ends at this fraction of the learning rate.
 _FINAL_FACTOR = 1 / 15
 
@@ -84,10 +87,15 @@ def _report_error(velocity, reference, device):
     speed = reference.speed()
     error = (reference - estimate).speed()
     print(f"  Vector RMSE: {_quantity(error.rms(), reference.units)}")
-    print("  time | RMS | RMSE")
-    for frame, time in enumerate(reference.points.T.unique().tolist()):
+    times = reference.points.T.unique().tolist()
+    # The time column is as wide as its labels, so that the columns line up.
+    width = len(reference.points.time_label(times[-1]))
+    print(f"  {'time':<{width}} |   RMS |  RMSE")
+    for frame, time in enumerate(times):
         label = reference.points.time_label(time)
-        print(f"  {label} | {speed.frames(frame).rms():.2f} | {error.frames(frame).rms():.2f}")
+        speed_rms = speed.frames(frame).rms()
+        error_rms = error.frames(frame).rms()
+        print(f"  {label:<{width}} | {speed_rms:5.2f} | {error_rms:5.2f}")
 
 
 def _report_gp(gp, scalar):
@@ -124,8 +132,8 @@ def fit_scalar(
     gp,
     scalar,
     reference=None,
+    neighbors=None,
     batch_size=None,
-    batches_per_step=1,
     max_steps=100,
     lr_flow=0.004,
     lr_covariance=0.01,
@@ -135,10 +143,16 @@ def fit_scalar(
 ):
     """Fit the flow and the covariance of `gp` to a scalar sample by maximum likelihood.
 
-    Each step averages the gradient over `batches_per_step` random batches of
-    `batch_size` points, where None takes all of them. The velocity sample `reference`
-    is only compared with the estimate in the report, every `log_every` steps.
+    Each step draws `batch_size` random points, where None takes all of them. The
+    velocity sample `reference` is only compared with the estimate in the report, every
+    `log_every` steps.
+
+    With `neighbors`, the likelihood is the Vecchia approximation, and every point of a
+    batch is predicted from its neighbors among all points. Without them, it is the
+    exact likelihood of the batch.
     """
+    if neighbors is not None:
+        neighbors.check(scalar.points)
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
     if batch_size is None:
@@ -161,14 +175,19 @@ def fit_scalar(
                 # Step 0 only reports the starting values.
                 if step > 0:
                     optimizer.zero_grad()
-                    for batch in range(batches_per_step):
-                        rows = torch.randperm(len(Z), device=device)[:batch_size]
-                        loss = gp.loss(TXY[rows], Z[rows]) / batches_per_step
-                        loss.backward()
+                    rows = torch.randperm(len(Z), device=device)[:batch_size]
+                    loss = gp.loss(TXY, Z, rows, neighbors)
+                    loss.backward()
                     optimizer.step()
 
                 if log_every and (step % log_every == 0 or step == max_steps):
-                    loss = gp.negative_log_likelihood(scalar, batch_size, device)
+                    loss = gp.negative_log_likelihood(
+                        scalar,
+                        batch_size=batch_size,
+                        neighbors=neighbors,
+                        max_points=_REPORT_POINTS,
+                        device=device,
+                    )
                     print(f"Step {step}")
                     _report_rates(optimizer)
                     print(f"  Negative log likelihood per point: {loss:.4g}")
