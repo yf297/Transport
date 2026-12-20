@@ -15,9 +15,6 @@ _COVARIANCE_STOP_SHARE = 0.8
 _NOISE_WARM_SHARE = 0.125
 _NOISE_STOP_SHARE = 0.8
 
-# A report with neighbors scores at most this many points, which is enough to compare steps.
-_REPORT_POINTS = 1000
-
 # The decay ends at this fraction of the learning rate.
 _FINAL_FACTOR = 1 / 15
 
@@ -132,7 +129,6 @@ def fit_scalar(
     gp,
     scalar,
     reference=None,
-    neighbors=None,
     batch_size=None,
     max_steps=100,
     lr_flow=0.004,
@@ -146,13 +142,7 @@ def fit_scalar(
     Each step draws `batch_size` random points, where None takes all of them. The
     velocity sample `reference` is only compared with the estimate in the report, every
     `log_every` steps.
-
-    With `neighbors`, the likelihood is the Vecchia approximation, and every point of a
-    batch is predicted from its neighbors among all points. Without them, it is the
-    exact likelihood of the batch.
     """
-    if neighbors is not None:
-        neighbors.check(scalar.points)
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
     if batch_size is None:
@@ -176,7 +166,7 @@ def fit_scalar(
                 if step > 0:
                     optimizer.zero_grad()
                     rows = torch.randperm(len(Z), device=device)[:batch_size]
-                    loss = gp.loss(TXY, Z, rows, neighbors)
+                    loss = gp.loss(TXY[rows], Z[rows])
                     loss.backward()
                     optimizer.step()
 
@@ -184,8 +174,6 @@ def fit_scalar(
                     loss = gp.negative_log_likelihood(
                         scalar,
                         batch_size=batch_size,
-                        neighbors=neighbors,
-                        max_points=_REPORT_POINTS,
                         device=device,
                     )
                     print(f"Step {step}")
