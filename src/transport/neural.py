@@ -22,16 +22,28 @@ def _singular_value_bounds(W):
     # The smaller of W^T W and W W^T has the same largest eigenvalue.
     if W.shape[-2] < W.shape[-1]:
         W = W.mT
-    power = W.mT @ W
-    log_norm = 0.0
-    for squaring in range(_SQUARINGS):
-        # The size is kept apart as a logarithm, so that the powers never overflow.
+    # Tracking gradients through the squarings would take most of the time of a fit step.
+    with torch.no_grad():
+        power = W.mT @ W
+        log_norm = 0.0
+        for squaring in range(_SQUARINGS):
+            # The size is kept apart as a logarithm, so that the powers never overflow.
+            size = torch.linalg.matrix_norm(power, keepdim=True)
+            power = power / size
+            power = power @ power
+            log_norm = 2 * (log_norm + size[:, 0, 0].log())
         size = torch.linalg.matrix_norm(power, keepdim=True)
+        log_norm = log_norm + size[:, 0, 0].log()
+        bounds = torch.exp(log_norm / 2 ** (_SQUARINGS + 1))
+        # This projects on the direction that W stretches the most.
         power = power / size
-        power = power @ power
-        log_norm = 2 * (log_norm + size[:, 0, 0].log())
-    log_norm = log_norm + torch.linalg.matrix_norm(power).log()
-    return torch.exp(log_norm / 2 ** (_SQUARINGS + 1))
+        projection = power @ power
+
+    # The squared stretch in that direction has the gradient of the squared bound. Adding
+    # it and taking it away again gives the bound that gradient and keeps its value.
+    stretch = ((W @ projection) * W).sum(dim=(1, 2))
+    squared = bounds.square() + stretch - stretch.detach()
+    return squared.sqrt()
 
 
 class NeuralVelocity(Velocity):
