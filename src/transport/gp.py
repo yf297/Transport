@@ -6,18 +6,18 @@ import gpytorch
 import torch
 from torch import nn
 
-from .samples import ScalarSample
-
 
 class TransportGP(gpytorch.models.ExactGP):
-    """GP whose covariance is one Matérn over the Lagrangian coordinates of its flow.
+    """GP whose covariance is one Matérn over the Lagrangian coordinates, warped.
 
-    The arguments are in the units of the data. `smoothness` is 0.5, 1.5 or 2.5, and it
-    and `mean` stay fixed. The others are starting values that the fit trains, and the
-    properties of the same names return their current values.
+    The flow takes (t, x) to (t, a), where a is the position at time zero, and the warp
+    takes a to w(a). The covariance of two points is a Matérn of their distance in
+    (t, w(a)), so the warp lets the scale of the scalar change from place to place.
+    Without a warp, the Matérn is of the distance in (t, a).
 
-    The lengthscale starts at `lengthscale` everywhere. The fit trains a small network
-    that lets it vary with the position at time zero, and `lengthscale_sample` returns it.
+    The other arguments are in the units of the data. `smoothness` is 0.5, 1.5 or 2.5,
+    and it and `mean` stay fixed. The others are starting values that the fit trains, and
+    the properties of the same names return their current values.
     """
 
     def __init__(
@@ -29,10 +29,12 @@ class TransportGP(gpytorch.models.ExactGP):
         lengthscale,
         time_lengthscale,
         noise_variance,
+        warp=None,
     ):
         likelihood = gpytorch.likelihoods.GaussianLikelihood()
         super().__init__(None, None, likelihood)
         self.flow = flow
+        self.warp = warp
         self.mean = mean
         # The kernel sees the scalar with mean 0 and starting variance 1.
         self.spread = math.sqrt(variance)
@@ -52,6 +54,11 @@ class TransportGP(gpytorch.models.ExactGP):
         return self.covar_module.outputscale.item() * self.spread**2
 
     @property
+    def lengthscale(self):
+        """The lengthscale of the warped positions, in the length units of the points."""
+        return self.matern.lengthscales[1].item() * self.flow.scaling.length_scale
+
+    @property
     def time_lengthscale(self):
         """The lengthscale in time, in the time units of the points."""
         return self.matern.lengthscales[0].item() * self.flow.scaling.time_scale
@@ -61,17 +68,6 @@ class TransportGP(gpytorch.models.ExactGP):
         """The variance of the noise, in squared units."""
         return self.likelihood.noise.item() * self.spread**2
 
-    def lengthscale_sample(self, points):
-        """Return the lengthscale at `points` as a scalar sample in their length units."""
-        device = self.matern.raw_lengthscales.device
-        TXY = self.flow.scaling.to_model(points).to(device)
-        with torch.no_grad():
-            # The lengthscale belongs to the parcel, so it is read at the position at time zero.
-            lagrangian = self.flow.evaluate(TXY)
-            lengthscale = self.matern.position_lengthscale(lagrangian[:, 1:])
-        values = self.flow.scaling.length_scale * lengthscale.cpu()
-        return ScalarSample(points, values, points.length_units)
-
     def standardize(self, values):
         """Return scalar `values (N,)` in model units."""
         return (values - self.mean) / self.spread
@@ -79,6 +75,10 @@ class TransportGP(gpytorch.models.ExactGP):
     def forward(self, TXY):
         """Return the prior distribution of the standardized scalar at `TXY (N, 3)`."""
         inputs = self.flow.evaluate(TXY)
+        if self.warp is not None:
+            T = inputs[:, :1]
+            warped = self.warp.evaluate(inputs[:, 1:])
+            inputs = torch.cat((T, warped), dim=-1)
         mean = self.mean_module(inputs)
         covariance = self.covar_module(inputs)
         return gpytorch.distributions.MultivariateNormal(mean, covariance)
@@ -121,14 +121,11 @@ class TransportGP(gpytorch.models.ExactGP):
 
 
 class SpaceTimeMatern(gpytorch.kernels.Kernel):
-    """Matérn kernel over rows of (time, x, y), with a lengthscale that varies with position.
+    """Matérn kernel of one distance over rows of (time, x, y).
 
-    Every row has its own position lengthscale, which is `lengthscale` times the
-    exponential of a small network of (x, y). A pair of rows uses the root mean square
-    of its two lengthscales, and a factor lowers its covariance when the two differ, as
-    in Paciorek and Schervish (2006). Time has the single `time_lengthscale`. Both
-    arguments are starting values in model units, and `lengthscales` holds their current
-    values. `smoothness` is 0.5, 1.5 or 2.5.
+    The distance divides a difference in time by `time_lengthscale` and a difference in
+    position by `lengthscale`. Both are starting values in model units, and
+    `lengthscales` holds their current values. `smoothness` is 0.5, 1.5 or 2.5.
     """
 
     def __init__(self, smoothness, lengthscale, time_lengthscale):
@@ -142,45 +139,19 @@ class SpaceTimeMatern(gpytorch.kernels.Kernel):
         raw = nn.Parameter(positive.inverse_transform(start))
         self.register_parameter("raw_lengthscales", raw)
         self.register_constraint("raw_lengthscales", positive)
-        # The network of (x, y) has one hidden layer of 16 tanh units.
-        hidden = 16
-        # The base lengthscale sets the overall level, so the output needs no bias.
-        output = nn.Linear(hidden, 1, bias=False)
-        # A zero output keeps the position lengthscale at its starting value everywhere.
-        nn.init.zeros_(output.weight)
-        self.net = nn.Sequential(nn.Linear(2, hidden), nn.Tanh(), output)
 
     @property
     def lengthscales(self):
-        """The lengthscale of time and the base lengthscale of position, `(2,)`."""
+        """The lengthscale of time and the lengthscale of position, `(2,)`."""
         return self.raw_lengthscales_constraint.transform(self.raw_lengthscales)
-
-    def position_lengthscale(self, XY):
-        """Return the position lengthscale `(N,)` at positions `XY (N, 2)`."""
-        factor = torch.exp(self.net(XY)[..., 0])
-        return self.lengthscales[1] * factor
 
     def forward(self, x1, x2, diag=False, **params):
         """Return the covariance between the rows of `x1` and the rows of `x2`."""
-        T1 = x1[..., 0]
-        T2 = x2[..., 0]
-        XY1 = x1[..., 1:]
-        XY2 = x2[..., 1:]
-        scale1 = self.position_lengthscale(XY1)
-        scale2 = self.position_lengthscale(XY2)
-        if not diag:
-            # Every row of `x1` meets every row of `x2`.
-            T1 = T1[..., :, None]
-            T2 = T2[..., None, :]
-            scale1 = scale1[..., :, None]
-            scale2 = scale2[..., None, :]
-        # A pair of rows uses the mean of its two squared lengthscales.
-        pair = (scale1.square() + scale2.square()) / 2
-        time_gap = (T1 - T2) / self.lengthscales[0]
-        position_gap = self.covar_dist(XY1, XY2, diag=diag, square_dist=True, **params)
-        squared = time_gap.square() + position_gap / pair
-        # The floor keeps the gradient of the square root finite where the distance is zero.
-        distance = squared.clamp_min(1e-30).sqrt()
+        time_scale = self.lengthscales[0]
+        position_scale = self.lengthscales[1]
+        # x and y share the position lengthscale.
+        scales = torch.stack((time_scale, position_scale, position_scale))
+        distance = self.covar_dist(x1 / scales, x2 / scales, diag=diag, **params)
         scaled = math.sqrt(2 * self.smoothness) * distance
         if self.smoothness == 0.5:
             polynomial = 1.0
@@ -188,9 +159,7 @@ class SpaceTimeMatern(gpytorch.kernels.Kernel):
             polynomial = 1.0 + scaled
         else:
             polynomial = 1.0 + scaled + scaled.square() / 3
-        # This factor is 1 when the two lengthscales agree and smaller when they differ.
-        agreement = scale1 * scale2 / pair
-        return agreement * polynomial * torch.exp(-scaled)
+        return polynomial * torch.exp(-scaled)
 
 
 def exact():

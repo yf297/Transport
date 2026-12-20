@@ -1,11 +1,11 @@
-"""Fits of a transport GP to a scalar sample and of a velocity to a velocity sample.
+"""Fit of a transport GP to a scalar sample.
 
-Both fits take `max_steps` steps of Adam on random batches of points, and step 0 only
-reports the starting values. The learning rate of the flow or velocity rises linearly
-over the first 10% of the steps. The learning rates of the GP's covariance and noise stay
-at zero for the first 12.5%, so that the flow moves first. Each rate then holds until it
-decays along half a cosine to 1/15 of its value at the last step, from 60% of the steps
-for the flow or velocity and from 80% for the GP.
+The fit takes `max_steps` steps of Adam on random batches of points, and step 0 only
+reports the starting values. The learning rate of the flow, and of the warp, rises
+linearly over the first 10% of the steps. The learning rates of the covariance and noise
+stay at zero for the first 12.5%, so that the flow moves first. Each rate then holds
+until it decays along half a cosine to 1/15 of its value at the last step, from 60% of
+the steps for the flow and warp and from 80% for the covariance and noise.
 """
 
 import math
@@ -28,11 +28,11 @@ def fit_scalar(
     log_every=5,
     device="cpu",
 ):
-    """Fit the flow and the covariance of `gp` to a scalar sample by maximum likelihood.
+    """Fit the flow, the warp and the covariance of `gp` to a scalar by maximum likelihood.
 
-    Each step draws `batch_size` random points, where None takes all of them. The
-    velocity sample `reference` is only compared with the estimate in the report, every
-    `log_every` steps.
+    The warp, if the GP has one, trains at the learning rate of the flow. Each step draws
+    `batch_size` random points, where None takes all of them. The velocity sample
+    `reference` is only compared with the estimate in the report, every `log_every` steps.
     """
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
@@ -41,21 +41,24 @@ def fit_scalar(
 
     gp.to(device)
     gp.train()
-    optimizer = torch.optim.Adam(
-        [
-            {"params": gp.flow.parameters(), "name": "flow"},
-            {"params": gp.covar_module.parameters(), "name": "covariance"},
-            {"params": gp.likelihood.parameters(), "name": "noise"},
-        ]
-    )
-    flow_group, covariance_group, noise_group = optimizer.param_groups
+    groups = [{"params": gp.flow.parameters(), "name": "flow"}]
+    if gp.warp is not None:
+        groups.append({"params": gp.warp.parameters(), "name": "warp"})
+    groups.append({"params": gp.covar_module.parameters(), "name": "covariance"})
+    groups.append({"params": gp.likelihood.parameters(), "name": "noise"})
+    optimizer = torch.optim.Adam(groups)
 
     try:
         with exact():
             for step in range(max_steps + 1):
-                flow_group["lr"] = _flow_rate(lr_flow, step, max_steps)
-                covariance_group["lr"] = _gp_rate(lr_covariance, step, max_steps)
-                noise_group["lr"] = _gp_rate(lr_noise, step, max_steps)
+                for group in optimizer.param_groups:
+                    if group["name"] == "covariance":
+                        group["lr"] = _gp_rate(lr_covariance, step, max_steps)
+                    elif group["name"] == "noise":
+                        group["lr"] = _gp_rate(lr_noise, step, max_steps)
+                    else:
+                        # The flow and the warp share a learning rate.
+                        group["lr"] = _flow_rate(lr_flow, step, max_steps)
                 if step > 0:
                     optimizer.zero_grad()
                     rows = torch.randperm(len(Z), device=device)[:batch_size]
@@ -81,57 +84,8 @@ def fit_scalar(
         gp.cpu()
 
 
-def fit_velocity(
-    velocity,
-    sample,
-    batch_size=None,
-    max_steps=1000,
-    lr=0.004,
-    log_every=100,
-    device="cpu",
-):
-    """Fit `velocity` to a velocity sample by least squares.
-
-    Each step draws `batch_size` random points, where None takes all of them. The error
-    is reported every `log_every` steps.
-    """
-    expected = sample.points.velocity_units
-    if sample.units != expected:
-        raise ValueError(f"The units are {sample.units}, but the points give {expected}.")
-    TXY = velocity.scaling.to_model(sample.points).to(device)
-    UV = (sample.values / velocity.scaling.speed_scale).to(device)
-    if batch_size is None:
-        batch_size = len(UV)
-
-    velocity.to(device)
-    velocity.train()
-    optimizer = torch.optim.Adam([{"params": velocity.parameters(), "name": "velocity"}])
-    group = optimizer.param_groups[0]
-
-    try:
-        for step in range(max_steps + 1):
-            group["lr"] = _flow_rate(lr, step, max_steps)
-            if step > 0:
-                optimizer.zero_grad()
-                rows = torch.randperm(len(UV), device=device)[:batch_size]
-                error = velocity.evaluate(TXY[rows]) - UV[rows]
-                # The mean squared length of the vector error.
-                loss = error.square().sum(dim=-1).mean()
-                loss.backward()
-                optimizer.step()
-
-            if log_every and (step % log_every == 0 or step == max_steps):
-                print(f"Step {step}")
-                _report_rates(optimizer)
-                _report_error(velocity, sample, device)
-                print(flush=True)
-    finally:
-        # Return the velocity to the CPU even when training is interrupted.
-        velocity.cpu()
-
-
 def _flow_rate(lr, step, max_steps):
-    """Return the learning rate of a flow or a velocity, which rises over the warm-up."""
+    """Return the learning rate of the flow or the warp, which rises over the warm-up."""
     warm = 0.1 * max_steps
     if step < warm:
         return lr * step / warm
@@ -165,17 +119,9 @@ def _report_rates(optimizer):
 
 def _report_gp(gp, scalar):
     """Print the parameters of the GP in the units of the data."""
-    # Low and high are the 5th and 95th percentiles over the points of the scalar.
-    levels = torch.tensor([0.05, 0.5, 0.95])
-    lengthscales = gp.lengthscale_sample(scalar.points).values
-    low, median, high = torch.quantile(lengthscales, levels).tolist()
-    length_units = scalar.points.length_units
-    if length_units == "m":
-        low = low / KM
-        median = median / KM
-        high = high / KM
-        length_units = "km"
-    length = f"low {low:.4g}, median {median:.4g}, high {_quantity(high, length_units)}"
+    length = _quantity(gp.lengthscale, scalar.points.length_units)
+    if scalar.points.length_units == "m":
+        length = _quantity(gp.lengthscale / KM, "km")
     time = _quantity(gp.time_lengthscale, scalar.points.time_units)
     if scalar.points.time_units == "s":
         time = _quantity(gp.time_lengthscale / HOUR, "hours")

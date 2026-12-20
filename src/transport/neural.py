@@ -1,21 +1,9 @@
-"""Neural networks for a velocity or for a flow."""
+"""Neural networks for a flow and for a warp of the positions at time zero."""
 
 import torch
 from torch import nn
 
-from .motion import Flow, Velocity
-
-
-class NeuralVelocity(Velocity):
-    """A velocity given by a tanh network with `depth` hidden layers of width `hidden`."""
-
-    def __init__(self, scaling, hidden=48, depth=4):
-        super().__init__(scaling)
-        self.net = _tanh_network(hidden, depth)
-
-    def evaluate(self, TXY):
-        """Return the velocity `UV (N, 2)` at `TXY (N, 3)`."""
-        return self.net(TXY)
+from .motion import Flow
 
 
 class NeuralFlow(Flow):
@@ -31,32 +19,19 @@ class NeuralFlow(Flow):
     def __init__(self, scaling, hidden=48, depth=4, n_blocks=5, limit=0.95):
         super().__init__(scaling)
         self.limit = limit
-        networks = []
-        for block in range(n_blocks):
-            network = _tanh_network(hidden, depth)
-            first = network[0]
-            last = network[-1]
-            for module in network[:-1]:
-                if isinstance(module, nn.Linear):
-                    # Orthogonal weights keep distances, so they use little of the limit.
-                    nn.init.orthogonal_(module.weight)
-                    nn.init.zeros_(module.bias)
-            with torch.no_grad():
+        self.blocks = _residual_blocks(3, hidden, depth, n_blocks)
+        with torch.no_grad():
+            for network in self.blocks:
                 # The features start nearly steady in time.
-                first.weight[:, 0] *= 0.1
-                # Without biases, a tanh network can only be an odd function of its input.
-                first.bias.uniform_(-1.0, 1.0)
-            # A small last layer starts every block close to the identity.
-            nn.init.normal_(last.weight, std=1e-3)
-            nn.init.zeros_(last.bias)
-            networks.append(network)
-        self.blocks = nn.ModuleList(networks)
+                network[0].weight[:, 0] *= 0.1
 
     def evaluate(self, TXY):
         """Return the Lagrangian coordinates `(N, 3)` of `TXY (N, 3)`."""
         T = TXY[:, :1]
         XY = TXY[:, 1:]
-        shrinks = self.limit / self._lipschitz_bounds().clamp(min=self.limit)
+        # Column 0 of each first layer takes the time, which does not act on position.
+        bounds = _lipschitz_bounds(self.blocks, first_column=1)
+        shrinks = self.limit / bounds.clamp(min=self.limit)
         for network, shrink in zip(self.blocks, shrinks):
             block_TXY = torch.cat((T, XY), dim=-1)
             features = network[:-1](block_TXY)
@@ -68,38 +43,89 @@ class NeuralFlow(Flow):
             XY = block_TXY[:, 1:] + block_TXY[:, :1] * step
         return torch.cat((T, XY), dim=-1)
 
-    def _lipschitz_bounds(self):
-        """Return a bound on each block's Lipschitz constant in position, `(n_blocks,)`."""
-        first = []
-        middle = []
-        last = []
-        for network in self.blocks:
-            # The time column does not act on position.
-            first.append(network[0].weight[:, 1:])
-            for module in network[1:-1]:
-                if isinstance(module, nn.Linear):
-                    middle.append(module.weight)
-            last.append(network[-1].weight)
-        n_blocks = len(self.blocks)
-        # One batched call per weight shape is faster than one call per layer.
-        first_norms = _singular_value_bounds(torch.stack(first))
-        middle_norms = _singular_value_bounds(torch.stack(middle))
-        last_norms = _singular_value_bounds(torch.stack(last))
-        middle_products = middle_norms.reshape(n_blocks, -1).prod(dim=1)
-        # Tanh is never steeper than 1, so only the weights count.
-        return first_norms * middle_products * last_norms
+
+class NeuralWarp(nn.Module):
+    """A warp of the positions at time zero, made of `n_blocks` invertible residual blocks.
+
+    It is built like `NeuralFlow` without time: each block moves the positions x to
+    x + f(x), where f is its own tanh network with `depth` hidden layers of width
+    `hidden`. A block is invertible while the Lipschitz constant of f stays below 1, so
+    the last layer of every f is shrunk until that constant is at most `limit`. The warp
+    starts close to the identity. Positions are in model units.
+    """
+
+    def __init__(self, hidden=48, depth=4, n_blocks=5, limit=0.95):
+        super().__init__()
+        self.limit = limit
+        self.blocks = _residual_blocks(2, hidden, depth, n_blocks)
+
+    def evaluate(self, XY):
+        """Return the warped positions `(N, 2)` of the positions `XY (N, 2)`."""
+        bounds = _lipschitz_bounds(self.blocks, first_column=0)
+        shrinks = self.limit / bounds.clamp(min=self.limit)
+        for network, shrink in zip(self.blocks, shrinks):
+            features = network[:-1](XY)
+            last = network[-1]
+            # The bias does not change the Lipschitz constant, so only the weight shrinks.
+            step = shrink * nn.functional.linear(features, last.weight) + last.bias
+            XY = XY + step
+        return XY
 
 
-def _tanh_network(hidden, depth):
-    """Return a network from (t, x, y) to two outputs, with `depth` tanh layers `hidden` wide."""
-    layers = []
-    width = 3
-    for layer in range(depth):
-        layers.append(nn.Linear(width, hidden))
-        layers.append(nn.Tanh())
-        width = hidden
-    layers.append(nn.Linear(width, 2))
-    return nn.Sequential(*layers)
+def _residual_blocks(n_inputs, hidden, depth, n_blocks):
+    """Return the networks of `n_blocks` residual blocks, each starting near a zero step.
+
+    Each network goes from `n_inputs` inputs to a step in (x, y), through `depth` tanh
+    layers of width `hidden`.
+    """
+    networks = []
+    for block in range(n_blocks):
+        layers = []
+        width = n_inputs
+        for layer in range(depth):
+            layers.append(nn.Linear(width, hidden))
+            layers.append(nn.Tanh())
+            width = hidden
+        layers.append(nn.Linear(width, 2))
+        network = nn.Sequential(*layers)
+        first = network[0]
+        last = network[-1]
+        for module in network[:-1]:
+            if isinstance(module, nn.Linear):
+                # Orthogonal weights keep distances, so they use little of the limit.
+                nn.init.orthogonal_(module.weight)
+                nn.init.zeros_(module.bias)
+        with torch.no_grad():
+            # Without biases, a tanh network can only be an odd function of its input.
+            first.bias.uniform_(-1.0, 1.0)
+        # A small last layer starts every block close to the identity.
+        nn.init.normal_(last.weight, std=1e-3)
+        nn.init.zeros_(last.bias)
+        networks.append(network)
+    return nn.ModuleList(networks)
+
+
+def _lipschitz_bounds(blocks, first_column):
+    """Return a bound on each block's Lipschitz constant in position, `(n_blocks,)`.
+
+    Only the columns of each first layer from `first_column` on take positions.
+    """
+    first = []
+    middle = []
+    last = []
+    for network in blocks:
+        first.append(network[0].weight[:, first_column:])
+        for module in network[1:-1]:
+            if isinstance(module, nn.Linear):
+                middle.append(module.weight)
+        last.append(network[-1].weight)
+    # One batched call per weight shape is faster than one call per layer.
+    first_norms = _singular_value_bounds(torch.stack(first))
+    middle_norms = _singular_value_bounds(torch.stack(middle))
+    last_norms = _singular_value_bounds(torch.stack(last))
+    middle_products = middle_norms.reshape(len(blocks), -1).prod(dim=1)
+    # Tanh is never steeper than 1, so only the weights count.
+    return first_norms * middle_products * last_norms
 
 
 def _singular_value_bounds(W):

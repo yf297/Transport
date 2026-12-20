@@ -1,11 +1,11 @@
-"""Learn a velocity or its flow from a scalar that it carries or from velocity data."""
+"""Learn the flow of a scalar, and so its velocity, from the scalar alone."""
 
 from . import goes, hrrr, plot
 from .drift import Drift
-from .fit import fit_scalar, fit_velocity
+from .fit import fit_scalar
 from .gp import TransportGP
 from .motion import Flow, Velocity
-from .neural import NeuralFlow, NeuralVelocity
+from .neural import NeuralFlow, NeuralWarp
 from .optical_flow import OpticalFlow
 from .samples import Points, ScalarSample, VelocitySample
 from .scaling import Scaling
