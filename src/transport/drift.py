@@ -7,6 +7,7 @@ from torch import nn
 from .gp import exact
 from .samples import VelocitySample
 from .scaling import Scaling
+from .units import KM
 
 
 class Drift:
@@ -22,9 +23,10 @@ class Drift:
 
     The scalar must be on a regular grid. The centers of the full windows are the only
     points with an estimate, so the first and last times and `half_width` grid points
-    along each edge have none. After `fit`, `velocity` is the smoothed sample
-    there, `velocity_raw` the estimate before smoothing, and `variance (N, 2)` the
-    variance of each raw component in squared units.
+    along each edge have none. `n_windows` and `points_per_window` give the number of
+    windows and the size of each, and are printed on creation. After `fit`, `velocity`
+    is the smoothed sample there, `velocity_raw` the estimate before smoothing, and
+    `variance (N, 2)` the variance of each raw component in squared units.
     """
 
     def __init__(self, scalar, smoothness=2.5, half_width=4):
@@ -36,13 +38,40 @@ class Drift:
         self.smoothness = smoothness
         self.half_width = half_width
 
+        # A window spans one time before and one after its center, and `half_width` grid
+        # points on each side of it in x and y.
+        n_times, n_y, n_x = scalar.points.grid
+        side = 2 * half_width + 1
+        centers_t = n_times - 2
+        centers_y = n_y - 2 * half_width
+        centers_x = n_x - 2 * half_width
+        if centers_t < 1 or centers_y < 1 or centers_x < 1:
+            raise ValueError("The grid is too small to hold one full window.")
+        self.points_per_window = 3 * side**2
+        self.n_windows = centers_t * centers_y * centers_x
+        # Neighboring rows are neighbors along x.
+        self.spacing = (scalar.points.XY[1, 0] - scalar.points.XY[0, 0]).abs().item()
+
+        # The width is the distance between the window's outermost grid points.
+        width = 2 * half_width * self.spacing
+        length_units = scalar.points.length_units
+        if length_units == "m":
+            width = width / KM
+            length_units = "km"
+        description = f"3 times of {side} x {side} grid points"
+        if length_units is not None:
+            description = f"{description}, {width:.4g} {length_units} wide"
+        print(f"{self.n_windows} windows of {self.points_per_window} points each ({description})")
+
         self.scaling = Scaling(scalar.points)
 
-    def fit(self, max_steps=200, lr=0.05, chunk=512, device="cpu"):
+    def fit(self, batch_size=None, max_steps=200, lr=0.05, chunk=512, device="cpu"):
         """Fit every window, `chunk` windows at a time, then smooth.
 
-        Each window takes `max_steps` steps of Adam at learning rate `lr`. The
-        smoothing bandwidth is the window's half width; call `smooth` to change it.
+        Each window takes `max_steps` steps of Adam at learning rate `lr`. Each step uses
+        `batch_size` random points of every window, where None takes all of them, except
+        the last tenth of the steps, which use all of them. The smoothing bandwidth is the
+        window's half width; call `smooth` to change it.
         """
         points = self.scalar.points
         windows, centers, centers_grid = _window_rows(points.grid, self.half_width)
@@ -50,9 +79,7 @@ class Drift:
         Z = self.scalar.values.to(device)
         Z = (Z - Z.mean()) / Z.std()
 
-        # Neighboring rows are neighbors along x.
-        spacing = (points.XY[1, 0] - points.XY[0, 0]).abs().item()
-        half_width_length = self.half_width * spacing
+        half_width_length = self.half_width * self.spacing
         half_width_model = half_width_length / self.scaling.length_scale
         # Positions start correlated across the window's half width. The time
         # lengthscale starts at twice the whole time span, so the pattern starts
@@ -65,7 +92,14 @@ class Drift:
             rows = windows[start : start + chunk].to(device)
             gp = DriftGP(len(rows), smoothness=self.smoothness, lengthscale=lengthscale)
             gp.to(device)
-            velocity, variance = _fit_windows(gp, TXY[rows], Z[rows], max_steps, lr)
+            velocity, variance = _fit_windows(
+                gp,
+                TXY[rows],
+                Z[rows],
+                batch_size,
+                max_steps,
+                lr,
+            )
             velocities.append(velocity.cpu())
             variances.append(variance.cpu())
             # Each count overwrites the last one, so the progress stays on one line.
@@ -171,26 +205,43 @@ def _window_rows(grid, half_width):
     return windows, centers, centers_grid
 
 
-def _fit_windows(gp, TXY, Z, max_steps, lr):
+def _fit_windows(gp, TXY, Z, batch_size, max_steps, lr):
     """Maximize every window's exact likelihood at once.
+
+    `TXY (n_windows, n_points, 3)` and `Z (n_windows, n_points)` hold every window's
+    points. Each step takes the same `batch_size` random positions in every window,
+    except the last tenth of the steps, which take all of them.
 
     Returns the velocities `(n_windows, 2)` and their variances `(n_windows, 2)` from
     the observed information, both in model units. A window whose information is not
     positive definite gets an infinite variance.
     """
     mll = gpytorch.mlls.ExactMarginalLogLikelihood(gp.likelihood, gp)
-    gp.set_train_data(TXY, Z, strict=False)
     optimizer = torch.optim.Adam(gp.parameters(), lr=lr)
     gp.train()
+    # The variances below assume the fit sits at the maximum of the likelihood of all
+    # the points, so the last steps move it there.
+    full_start = max_steps - max_steps // 10
     with exact():
         for step in range(max_steps):
-            output = gp(TXY)
+            if batch_size is None or step >= full_start:
+                batch_TXY = TXY
+                batch_Z = Z
+            else:
+                # The same positions in every window, which are different points.
+                columns = torch.randperm(TXY.shape[1], device=TXY.device)[:batch_size]
+                batch_TXY = TXY[:, columns]
+                batch_Z = Z[:, columns]
+            # In training mode GPyTorch only accepts its stored training inputs.
+            gp.set_train_data(batch_TXY, batch_Z, strict=False)
+            output = gp(batch_TXY)
             # Windows share no parameters, so the sum fits each one on its own.
-            loss = -mll(output, Z).sum()
+            loss = -mll(output, batch_Z).sum()
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
 
+        gp.set_train_data(TXY, Z, strict=False)
         # The observed information is minus the second derivative of each window's log
         # likelihood in its velocity. GPyTorch divides the log likelihood by the number
         # of points, so it is multiplied back.
