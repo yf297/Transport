@@ -11,27 +11,6 @@ from torchdiffeq import odeint
 
 from .samples import VelocitySample
 
-# The ODE solver and its error tolerances in model units.
-_SOLVER = "dopri5"
-_RTOL = 1e-5
-_ATOL = 1e-6
-
-
-def _sample(motion, points, device):
-    """Return `motion` at `points` in model units, computed on `device`."""
-    TXY = motion.scaling.to_model(points).to(device)
-    home = "cpu"
-    for parameter in motion.parameters():
-        home = parameter.device
-    motion.to(device)
-    try:
-        with torch.no_grad():
-            values = motion.evaluate(TXY)
-    finally:
-        # The parameters go back to where they were, even when the computation fails.
-        motion.to(home)
-    return values.cpu()
-
 
 class Velocity(nn.Module):
     """A velocity at every time and position. Subclasses define `evaluate`."""
@@ -50,8 +29,20 @@ class Velocity(nn.Module):
         raise NotImplementedError
 
     def sample(self, points, device="cpu"):
-        """Return the velocity at `points` as a sample in their units."""
-        UV = self.scaling.speed_scale * _sample(self, points, device)
+        """Return the velocity at `points` as a sample in their units, computed on `device`."""
+        # The fits call this while the parameters are on their device, so the parameters
+        # go back to wherever they are now, the CPU if there are none.
+        home = "cpu"
+        for parameter in self.parameters():
+            home = parameter.device
+        TXY = self.scaling.to_model(points).to(device)
+        self.to(device)
+        try:
+            with torch.no_grad():
+                UV = self.evaluate(TXY)
+        finally:
+            self.to(home)
+        UV = self.scaling.speed_scale * UV.cpu()
         return VelocitySample(points, UV, points.velocity_units)
 
 
@@ -77,7 +68,7 @@ class Flow(nn.Module):
 
 
 class IntegratedFlow(Flow):
-    """The flow of a velocity, by solving the ODE back to time zero."""
+    """The flow of a velocity, by following each parcel back to time zero."""
 
     def __init__(self, source):
         super().__init__(source.scaling)
@@ -88,19 +79,24 @@ class IntegratedFlow(Flow):
         """The velocity that this flow integrates."""
         return self.source
 
+    def evaluate(self, TXY):
+        """Return the Lagrangian coordinates `(N, 3)` of `TXY (N, 3)`."""
+        s = torch.tensor([0.0, 1.0], dtype=TXY.dtype, device=TXY.device)
+        # Dopri5 is an adaptive Runge-Kutta method; the tolerances are in model units.
+        solution = odeint(self._rate, TXY, s, method="dopri5", rtol=1e-5, atol=1e-6)
+        # The solver carries the time along unchanged, so its last state is the answer.
+        return solution[-1]
+
     def _rate(self, s, TXY):
-        """Return the rate of change in `s`, which runs from 0 at time T to 1 at time zero."""
+        """Return the rate of change of `TXY` in `s`.
+
+        Every row runs from its own time T at s = 0 back to time zero at s = 1, so at `s`
+        the parcel is at time T (1 - s) and its position changes at -T times the velocity.
+        """
         T = TXY[:, :1]
         XY = TXY[:, 1:]
         UV = self.source.evaluate(torch.cat((T - T * s, XY), dim=-1))
         return torch.cat((torch.zeros_like(T), -T * UV), dim=-1)
-
-    def evaluate(self, TXY):
-        """Return the Lagrangian coordinates `(N, 3)` of `TXY (N, 3)`."""
-        s = torch.tensor([0.0, 1.0], dtype=TXY.dtype, device=TXY.device)
-        solution = odeint(self._rate, TXY, s, method=_SOLVER, rtol=_RTOL, atol=_ATOL)
-        # The solver carries the time along unchanged, so its last state is the answer.
-        return solution[-1]
 
 
 class DerivedVelocity(Velocity):
@@ -116,26 +112,37 @@ class DerivedVelocity(Velocity):
         return self.source
 
     def evaluate(self, TXY):
-        """Return the velocity `UV (N, 2)`, which is -(d flow / dx)^-1 d flow / dt."""
+        """Return the velocity `UV (N, 2)` at `TXY (N, 3)`.
+
+        A parcel keeps its Lagrangian position (a, b), so a_t + u a_x + v a_y = 0 and
+        b_t + u b_x + v b_y = 0. The velocity (u, v) solves these two equations.
+        """
         # The derivatives keep their own graph only when the parameters are being trained.
         training = torch.is_grad_enabled()
         with torch.enable_grad():
             TXY = TXY.detach().requires_grad_(True)
             lagrangian = self.source.evaluate(TXY)
-            # Columns 1 and 2 are the position at time zero. Each row of its Jacobian
-            # holds d/dt, d/dx and d/dy.
-            row_x = torch.autograd.grad(
+            # Rows do not affect one another, so the gradient of a sum over rows holds
+            # the gradient of every row, in the order (t, x, y).
+            grad_a = torch.autograd.grad(
                 lagrangian[:, 1].sum(),
                 TXY,
                 retain_graph=True,
                 create_graph=training,
             )[0]
-            row_y = torch.autograd.grad(
+            grad_b = torch.autograd.grad(
                 lagrangian[:, 2].sum(),
                 TXY,
                 create_graph=training,
             )[0]
-        determinant = row_x[:, 1] * row_y[:, 2] - row_x[:, 2] * row_y[:, 1]
-        u = (row_x[:, 2] * row_y[:, 0] - row_y[:, 2] * row_x[:, 0]) / determinant
-        v = (row_y[:, 1] * row_x[:, 0] - row_x[:, 1] * row_y[:, 0]) / determinant
+        a_t = grad_a[:, 0]
+        a_x = grad_a[:, 1]
+        a_y = grad_a[:, 2]
+        b_t = grad_b[:, 0]
+        b_x = grad_b[:, 1]
+        b_y = grad_b[:, 2]
+        # Cramer's rule for the two equations.
+        determinant = a_x * b_y - a_y * b_x
+        u = (a_y * b_t - b_y * a_t) / determinant
+        v = (b_x * a_t - a_x * b_t) / determinant
         return torch.stack((u, v), dim=-1)

@@ -8,92 +8,6 @@ from torch import nn
 
 from .samples import ScalarSample
 
-# A likelihood in batches is the mean over at most this many of them.
-_MAX_BATCHES = 5
-# The width of the hidden layer of the lengthscale network.
-_LENGTHSCALE_HIDDEN = 16
-
-
-def exact():
-    """Return the setting that makes GPyTorch compute the likelihood exactly."""
-    # GPyTorch otherwise switches to approximate solves above 800 points.
-    return gpytorch.settings.fast_computations(
-        log_prob=False,
-        covar_root_decomposition=False,
-        solves=False,
-    )
-
-
-class SpaceTimeMatern(gpytorch.kernels.Kernel):
-    """Matérn kernel over rows of (time, x, y), with a lengthscale that varies with position.
-
-    Every row has its own position lengthscale, which is `lengthscale` times the
-    exponential of a small network of (x, y). A pair of rows uses the root mean square
-    of its two lengthscales, and a factor lowers its covariance when the two differ, as
-    in Paciorek and Schervish (2006). Time has the single `time_lengthscale`. Both
-    arguments are starting values in model units, and `lengthscales` holds their current
-    values. `smoothness` is 0.5, 1.5 or 2.5.
-    """
-
-    def __init__(self, smoothness, lengthscale, time_lengthscale):
-        if smoothness not in (0.5, 1.5, 2.5):
-            raise ValueError(f"The smoothness must be 0.5, 1.5 or 2.5, not {smoothness}.")
-        super().__init__()
-        self.smoothness = smoothness
-        # GPyTorch trains a raw value and maps it to a positive one.
-        positive = gpytorch.constraints.Positive()
-        start = torch.tensor([time_lengthscale, lengthscale])
-        raw = nn.Parameter(positive.inverse_transform(start))
-        self.register_parameter("raw_lengthscales", raw)
-        self.register_constraint("raw_lengthscales", positive)
-        # The base lengthscale sets the overall level, so the output needs no bias.
-        output = nn.Linear(_LENGTHSCALE_HIDDEN, 1, bias=False)
-        # A zero output keeps the position lengthscale at its starting value everywhere.
-        nn.init.zeros_(output.weight)
-        self.net = nn.Sequential(nn.Linear(2, _LENGTHSCALE_HIDDEN), nn.Tanh(), output)
-
-    @property
-    def lengthscales(self):
-        """The lengthscale of time and the base lengthscale of position, `(2,)`."""
-        return self.raw_lengthscales_constraint.transform(self.raw_lengthscales)
-
-    def position_lengthscale(self, XY):
-        """Return the position lengthscale `(N,)` at positions `XY (N, 2)`."""
-        factor = torch.exp(self.net(XY)[..., 0])
-        return self.lengthscales[1] * factor
-
-    def forward(self, x1, x2, diag=False, **params):
-        """Return the covariance between the rows of `x1` and the rows of `x2`."""
-        T1 = x1[..., 0]
-        T2 = x2[..., 0]
-        XY1 = x1[..., 1:]
-        XY2 = x2[..., 1:]
-        scale1 = self.position_lengthscale(XY1)
-        scale2 = self.position_lengthscale(XY2)
-        if not diag:
-            # Every row of `x1` meets every row of `x2`.
-            T1 = T1[..., :, None]
-            T2 = T2[..., None, :]
-            scale1 = scale1[..., :, None]
-            scale2 = scale2[..., None, :]
-        # A pair of rows uses the mean of its two squared lengthscales.
-        pair = (scale1.square() + scale2.square()) / 2
-        time_gap = (T1 - T2) / self.lengthscales[0]
-        position_gap = self.covar_dist(XY1, XY2, diag=diag, square_dist=True, **params)
-        squared = time_gap.square() + position_gap / pair
-        # The floor keeps the gradient of the square root finite where the distance is zero.
-        distance = squared.clamp_min(1e-30).sqrt()
-        scaled = math.sqrt(2 * self.smoothness) * distance
-        if self.smoothness == 0.5:
-            polynomial = 1.0
-        elif self.smoothness == 1.5:
-            polynomial = 1.0 + scaled
-        else:
-            polynomial = 1.0 + scaled + scaled.square() / 3
-        # This factor is 1 when the two lengthscales agree and smaller when they differ.
-        agreement = scale1 * scale2 / pair
-        return agreement * polynomial * torch.exp(-scaled)
-
 
 class TransportGP(gpytorch.models.ExactGP):
     """GP whose covariance is one Matérn over the Lagrangian coordinates of its flow.
@@ -180,7 +94,7 @@ class TransportGP(gpytorch.models.ExactGP):
         """Return the negative log likelihood per point of a scalar sample.
 
         None for `batch_size` takes all points at once, which is exact. Otherwise it is
-        the mean over a few random batches, the same ones in every call.
+        the mean over at most five random batches, the same ones in every call.
         """
         TXY = self.flow.scaling.to_model(scalar.points).to(device)
         Z = self.standardize(scalar.values).to(device)
@@ -189,7 +103,7 @@ class TransportGP(gpytorch.models.ExactGP):
         generator = torch.Generator()
         generator.manual_seed(0)
         rows = torch.randperm(len(Z), generator=generator).to(device)
-        batches = rows.split(batch_size)[:_MAX_BATCHES]
+        batches = rows.split(batch_size)[:5]
 
         home = self.matern.raw_lengthscales.device
         self.to(device)
@@ -204,3 +118,86 @@ class TransportGP(gpytorch.models.ExactGP):
             # The GP goes back to where it was, even when the computation fails.
             self.to(home)
         return total / len(batches)
+
+
+class SpaceTimeMatern(gpytorch.kernels.Kernel):
+    """Matérn kernel over rows of (time, x, y), with a lengthscale that varies with position.
+
+    Every row has its own position lengthscale, which is `lengthscale` times the
+    exponential of a small network of (x, y). A pair of rows uses the root mean square
+    of its two lengthscales, and a factor lowers its covariance when the two differ, as
+    in Paciorek and Schervish (2006). Time has the single `time_lengthscale`. Both
+    arguments are starting values in model units, and `lengthscales` holds their current
+    values. `smoothness` is 0.5, 1.5 or 2.5.
+    """
+
+    def __init__(self, smoothness, lengthscale, time_lengthscale):
+        if smoothness not in (0.5, 1.5, 2.5):
+            raise ValueError(f"The smoothness must be 0.5, 1.5 or 2.5, not {smoothness}.")
+        super().__init__()
+        self.smoothness = smoothness
+        # GPyTorch trains a raw value and maps it to a positive one.
+        positive = gpytorch.constraints.Positive()
+        start = torch.tensor([time_lengthscale, lengthscale])
+        raw = nn.Parameter(positive.inverse_transform(start))
+        self.register_parameter("raw_lengthscales", raw)
+        self.register_constraint("raw_lengthscales", positive)
+        # The network of (x, y) has one hidden layer of 16 tanh units.
+        hidden = 16
+        # The base lengthscale sets the overall level, so the output needs no bias.
+        output = nn.Linear(hidden, 1, bias=False)
+        # A zero output keeps the position lengthscale at its starting value everywhere.
+        nn.init.zeros_(output.weight)
+        self.net = nn.Sequential(nn.Linear(2, hidden), nn.Tanh(), output)
+
+    @property
+    def lengthscales(self):
+        """The lengthscale of time and the base lengthscale of position, `(2,)`."""
+        return self.raw_lengthscales_constraint.transform(self.raw_lengthscales)
+
+    def position_lengthscale(self, XY):
+        """Return the position lengthscale `(N,)` at positions `XY (N, 2)`."""
+        factor = torch.exp(self.net(XY)[..., 0])
+        return self.lengthscales[1] * factor
+
+    def forward(self, x1, x2, diag=False, **params):
+        """Return the covariance between the rows of `x1` and the rows of `x2`."""
+        T1 = x1[..., 0]
+        T2 = x2[..., 0]
+        XY1 = x1[..., 1:]
+        XY2 = x2[..., 1:]
+        scale1 = self.position_lengthscale(XY1)
+        scale2 = self.position_lengthscale(XY2)
+        if not diag:
+            # Every row of `x1` meets every row of `x2`.
+            T1 = T1[..., :, None]
+            T2 = T2[..., None, :]
+            scale1 = scale1[..., :, None]
+            scale2 = scale2[..., None, :]
+        # A pair of rows uses the mean of its two squared lengthscales.
+        pair = (scale1.square() + scale2.square()) / 2
+        time_gap = (T1 - T2) / self.lengthscales[0]
+        position_gap = self.covar_dist(XY1, XY2, diag=diag, square_dist=True, **params)
+        squared = time_gap.square() + position_gap / pair
+        # The floor keeps the gradient of the square root finite where the distance is zero.
+        distance = squared.clamp_min(1e-30).sqrt()
+        scaled = math.sqrt(2 * self.smoothness) * distance
+        if self.smoothness == 0.5:
+            polynomial = 1.0
+        elif self.smoothness == 1.5:
+            polynomial = 1.0 + scaled
+        else:
+            polynomial = 1.0 + scaled + scaled.square() / 3
+        # This factor is 1 when the two lengthscales agree and smaller when they differ.
+        agreement = scale1 * scale2 / pair
+        return agreement * polynomial * torch.exp(-scaled)
+
+
+def exact():
+    """Return the setting that makes GPyTorch compute the likelihood exactly."""
+    # GPyTorch otherwise switches to approximate solves above 800 points.
+    return gpytorch.settings.fast_computations(
+        log_prob=False,
+        covar_root_decomposition=False,
+        solves=False,
+    )

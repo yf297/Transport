@@ -9,6 +9,106 @@ from .samples import VelocitySample
 from .scaling import Scaling
 
 
+class Drift:
+    """Turn a scalar sample into a velocity sample, one constant velocity per window.
+
+    Within a window the scalar is a pattern W carried at one velocity u,
+    Z(t, x) = W(t, x - t u), where W has a Matérn covariance in time and position.
+    Every window of (2 * `half_width` + 1) ** 2 grid points and 3 consecutive times
+    gets its own covariance parameters and its own u by maximum likelihood, and u
+    belongs to the window's center. Each time is then smoothed with a Gaussian kernel
+    that weights each window by the inverse of its variance from the observed
+    information. Set `smoothness` to 0.5, 1.5 or 2.5.
+
+    The scalar must be on a regular grid. The centers of the full windows are the only
+    points with an estimate, so the first and last times and `half_width` grid points
+    along each edge have none. After `fit`, `velocity` is the smoothed sample
+    there, `velocity_raw` the estimate before smoothing, and `variance (N, 2)` the
+    variance of each raw component in squared units.
+    """
+
+    def __init__(self, scalar, smoothness=2.5, half_width=4):
+        if scalar.values.isnan().any():
+            raise ValueError("The scalar contains NaN values.")
+        if scalar.points.grid is None:
+            raise ValueError("The scalar must be on a regular grid to cut windows from it.")
+        self.scalar = scalar
+        self.smoothness = smoothness
+        self.half_width = half_width
+
+        self.scaling = Scaling(scalar.points)
+
+    def fit(self, max_steps=200, lr=0.05, chunk=512, device="cpu"):
+        """Fit every window, `chunk` windows at a time, then smooth.
+
+        Each window takes `max_steps` steps of Adam at learning rate `lr`. The
+        smoothing bandwidth is the window's half width; call `smooth` to change it.
+        """
+        points = self.scalar.points
+        windows, centers, centers_grid = _window_rows(points.grid, self.half_width)
+        TXY = self.scaling.to_model(points).to(device)
+        Z = self.scalar.values.to(device)
+        Z = (Z - Z.mean()) / Z.std()
+
+        # Neighboring rows are neighbors along x.
+        spacing = (points.XY[1, 0] - points.XY[0, 0]).abs().item()
+        half_width_length = self.half_width * spacing
+        half_width_model = half_width_length / self.scaling.length_scale
+        # Positions start correlated across the window's half width. The time
+        # lengthscale starts at twice the whole time span, so the pattern starts
+        # nearly frozen as it drifts.
+        lengthscale = [2.0, half_width_model, half_width_model]
+
+        velocities = []
+        variances = []
+        for start in range(0, len(centers), chunk):
+            rows = windows[start : start + chunk].to(device)
+            gp = DriftGP(len(rows), smoothness=self.smoothness, lengthscale=lengthscale)
+            gp.to(device)
+            velocity, variance = _fit_windows(gp, TXY[rows], Z[rows], max_steps, lr)
+            velocities.append(velocity.cpu())
+            variances.append(variance.cpu())
+            # Each count overwrites the last one, so the progress stays on one line.
+            print(f"\rFitted {start + len(rows)} of {len(centers)} windows", end="", flush=True)
+        print()
+
+        speed_scale = self.scaling.speed_scale
+        self.points = points.replace(points.TXY[centers], grid=centers_grid)
+        UV = speed_scale * torch.cat(velocities, dim=0)
+        self.velocity_raw = VelocitySample(self.points, UV, self.points.velocity_units)
+        self.variance = speed_scale**2 * torch.cat(variances, dim=0)
+
+        unusable = self.variance.isinf().any(dim=-1).sum().item()
+        print(f"{unusable} windows have no positive definite information", flush=True)
+        self.smooth(half_width_length)
+
+    def smooth(self, bandwidth):
+        """Recompute `velocity` from `velocity_raw` with a Gaussian kernel `bandwidth` wide.
+
+        Every window is weighted by the inverse of its variance, so a window with an
+        infinite variance counts for nothing. `bandwidth` is in the length units.
+        """
+        grid = self.points.grid
+        XY = self.points.XY.unflatten(0, grid)
+        x = XY[0, 0, :, 0]
+        y = XY[0, :, 0, 1]
+        UV = self.velocity_raw.values.unflatten(0, grid)
+        variance = self.variance.unflatten(0, grid)
+        # A Gaussian of the distance is a product of one in x and one in y, so the sum over
+        # all windows of a time is one matrix product along y and one along x.
+        kernel_x = torch.exp(-(x[:, None] - x[None, :]).square() / (2 * bandwidth**2))
+        kernel_y = torch.exp(-(y[:, None] - y[None, :]).square() / (2 * bandwidth**2))
+        smoothed = []
+        for component in range(2):
+            weights = 1 / variance[:, :, :, component]
+            weighted = weights * UV[:, :, :, component]
+            numerator = kernel_y @ weighted @ kernel_x
+            denominator = kernel_y @ weights @ kernel_x
+            smoothed.append(numerator / denominator)
+        smoothed = torch.stack(smoothed, dim=-1)
+        self.velocity = self.velocity_raw.replace(self.points, smoothed.flatten(0, 2))
+
+
 class DriftGP(gpytorch.models.ExactGP):
     """One exact GP per window, with a Matérn covariance on (t, x - t u).
 
@@ -28,18 +128,14 @@ class DriftGP(gpytorch.models.ExactGP):
         # The scalar is standardized before fitting, so the mean is fixed at zero.
         self.mean_module = gpytorch.means.ZeroMean(batch_shape=batch_shape)
 
-        self.matern_kernel = gpytorch.kernels.MaternKernel(
+        matern = gpytorch.kernels.MaternKernel(
             nu=smoothness,
             ard_num_dims=3,
             batch_shape=batch_shape,
         )
-        self.matern_kernel.lengthscale = torch.tensor(lengthscale)
-        self.scale_kernel = gpytorch.kernels.ScaleKernel(
-            self.matern_kernel,
-            batch_shape=batch_shape,
-        )
-        self.scale_kernel.outputscale = 1.0
-        self.covar_module = self.scale_kernel
+        matern.lengthscale = torch.tensor(lengthscale)
+        self.covar_module = gpytorch.kernels.ScaleKernel(matern, batch_shape=batch_shape)
+        self.covar_module.outputscale = 1.0
 
     def forward(self, TXY):
         """Return every window's prior distribution at `TXY (n_windows, n_points, 3)`."""
@@ -118,109 +214,3 @@ def _fit_windows(gp, TXY, Z, max_steps, lr):
     variance[~positive] = float("inf")
     velocity = gp.velocity[:, 0, :]
     return velocity.detach(), variance.detach()
-
-
-def _smooth(UV, variance, x, y, bandwidth):
-    """Smooth each time of `UV (n_times, n_y, n_x, 2)` with a Gaussian kernel.
-
-    Every window is weighted by the inverse of its variance, so a window with an
-    infinite variance counts for nothing. `x` and `y` are the grid's coordinates and
-    `bandwidth` is in their units.
-    """
-    # A Gaussian of the distance is a product of one in x and one in y, so the sum over
-    # all windows of a time is one matrix product along y and one along x.
-    kernel_x = torch.exp(-(x[:, None] - x[None, :]).square() / (2 * bandwidth**2))
-    kernel_y = torch.exp(-(y[:, None] - y[None, :]).square() / (2 * bandwidth**2))
-    smoothed = []
-    for component in range(2):
-        weights = 1 / variance[:, :, :, component]
-        weighted = weights * UV[:, :, :, component]
-        numerator = kernel_y @ weighted @ kernel_x
-        denominator = kernel_y @ weights @ kernel_x
-        smoothed.append(numerator / denominator)
-    return torch.stack(smoothed, dim=-1)
-
-
-class Drift:
-    """Turn a scalar sample into a velocity sample, one constant velocity per window.
-
-    Within a window the scalar is a pattern W carried at one velocity u,
-    Z(t, x) = W(t, x - t u), where W has a Matérn covariance in time and position.
-    Every window of (2 * `half_width` + 1) ** 2 grid points and 3 consecutive times
-    gets its own covariance parameters and its own u by maximum likelihood, and u
-    belongs to the window's center. Each time is then smoothed with a Gaussian kernel
-    that weights each window by the inverse of its variance from the observed
-    information. Set `smoothness` to 0.5, 1.5 or 2.5.
-
-    The scalar must be on a regular grid. The centers of the full windows are the only
-    points with an estimate, so the first and last times and `half_width` grid points
-    along each edge have none. After `fit`, `velocity` is the smoothed sample
-    there, `velocity_raw` the estimate before smoothing, and `variance (N, 2)` the
-    variance of each raw component in squared units.
-    """
-
-    def __init__(self, scalar, smoothness=2.5, half_width=4):
-        if scalar.values.isnan().any():
-            raise ValueError("The scalar contains NaN values.")
-        if scalar.points.grid is None:
-            raise ValueError("The scalar must be on a regular grid to cut windows from it.")
-        self.scalar = scalar
-        self.smoothness = smoothness
-        self.half_width = half_width
-
-        self.scaling = Scaling(scalar.points)
-
-    def fit(self, max_steps=200, lr=0.05, chunk=512, device="cpu"):
-        """Fit every window, `chunk` windows at a time, then smooth.
-
-        Each window takes `max_steps` steps of Adam at learning rate `lr`. The
-        smoothing bandwidth is the window's half width; call `smooth` to change it.
-        """
-        points = self.scalar.points
-        windows, centers, centers_grid = _window_rows(points.grid, self.half_width)
-        TXY = self.scaling.to_model(points).to(device)
-        Z = self.scalar.values.to(device)
-        Z = (Z - Z.mean()) / Z.std()
-
-        # Neighboring rows are neighbors along x.
-        spacing = (points.XY[1, 0] - points.XY[0, 0]).abs().item()
-        half_width_length = self.half_width * spacing
-        half_width_model = half_width_length / self.scaling.length_scale
-        # Positions start correlated across the window's half width. The time
-        # lengthscale starts at twice the whole time span, so the pattern starts
-        # nearly frozen as it drifts.
-        lengthscale = [2.0, half_width_model, half_width_model]
-
-        velocities = []
-        variances = []
-        for start in range(0, len(centers), chunk):
-            rows = windows[start : start + chunk].to(device)
-            gp = DriftGP(len(rows), smoothness=self.smoothness, lengthscale=lengthscale)
-            gp.to(device)
-            velocity, variance = _fit_windows(gp, TXY[rows], Z[rows], max_steps, lr)
-            velocities.append(velocity.cpu())
-            variances.append(variance.cpu())
-            # Each count overwrites the last one, so the progress stays on one line.
-            print(f"\rFitted {start + len(rows)} of {len(centers)} windows", end="", flush=True)
-        print()
-
-        speed_scale = self.scaling.speed_scale
-        self.points = points.replace(points.TXY[centers], grid=centers_grid)
-        UV = speed_scale * torch.cat(velocities, dim=0)
-        self.velocity_raw = VelocitySample(self.points, UV, self.points.velocity_units)
-        self.variance = speed_scale**2 * torch.cat(variances, dim=0)
-
-        unusable = self.variance.isinf().any(dim=-1).sum().item()
-        print(f"{unusable} windows have no positive definite information", flush=True)
-        self.smooth(half_width_length)
-
-    def smooth(self, bandwidth):
-        """Recompute `velocity` from `velocity_raw` with a kernel `bandwidth` wide."""
-        grid = self.points.grid
-        XY = self.points.XY.unflatten(0, grid)
-        x = XY[0, 0, :, 0]
-        y = XY[0, :, 0, 1]
-        UV = self.velocity_raw.values.unflatten(0, grid)
-        variance = self.variance.unflatten(0, grid)
-        smoothed = _smooth(UV, variance, x, y, bandwidth)
-        self.velocity = self.velocity_raw.replace(self.points, smoothed.flatten(0, 2))

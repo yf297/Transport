@@ -22,11 +22,6 @@ def _tensor(array):
     return torch.tensor(array, dtype=torch.float32)
 
 
-def _path(file):
-    """Return where goes2go saved `file`."""
-    return goes2go.config["default"]["save_dir"] / file
-
-
 def _files(start, end, product, band):
     """Download and list the CONUS `product` files for `band` between `start` and `end`."""
     # goes2go prints a line for every download, even when it is not verbose.
@@ -78,9 +73,11 @@ def load(date, hours, band, center, side, every=6):
     seconds = (frames["start"] - start).dt.total_seconds()
     T = _tensor(seconds.values)
 
+    # The folder where goes2go saves its downloads.
+    save_dir = goes2go.config["default"]["save_dir"]
     datasets = []
     for file in frames["file"]:
-        datasets.append(xr.open_dataset(_path(file)))
+        datasets.append(xr.open_dataset(save_dir / file))
     ds = xr.concat(datasets, "t")
     height = ds.goes_imager_projection.perspective_point_height
     ds = ds.assign_coords(x=ds.x * height, y=ds.y * height)
@@ -125,7 +122,7 @@ def load(date, hours, band, center, side, every=6):
         # Skip frames with no wind file within 5 minutes.
         if abs(gap) > 300:
             continue
-        vectors = xr.open_dataset(_path(dmw.loc[nearest, "file"])).dropna("nMeasures")
+        vectors = xr.open_dataset(save_dir / dmw.loc[nearest, "file"]).dropna("nMeasures")
         # The meteorological direction is where the wind blows from.
         direction = np.deg2rad(vectors.wind_direction.values)
         u = -vectors.wind_speed.values * np.sin(direction)

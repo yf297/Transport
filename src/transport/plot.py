@@ -23,6 +23,7 @@ _MAP = {
 }
 # Velocity panels draw light arrows.
 _ARROW_COLOR = "#f2f8ff"
+# The width of an arrow's shaft, as a fraction of the panel's width.
 _ARROW_WIDTH = 0.0032
 # The reference arrow sits on the white page, so it is drawn dark.
 _KEY_COLOR = "#14213d"
@@ -36,6 +37,108 @@ _STATES_MAX_SIDE = 2500 * KM
 _FRAME_MILLISECONDS = 700
 # In a notebook, an animation shows as a player with play, pause and a slider.
 matplotlib.rcParams["animation.html"] = "jshtml"
+
+
+def samples(*shown, times=(0, -1), titles=None, extent=None):
+    """Plot samples at the chosen times, one row per sample and one column per time.
+
+    A scalar must be on a regular grid and is an image. Velocities are arrows whose
+    length is the square root of the speed. `times` is one frame number of the first
+    sample or several, where 0 is the first time and -1 the last, and every sample must
+    have those times. `extent` fixes the region (left, right, bottom, top), which
+    otherwise covers every sample.
+    """
+    if extent is None:
+        extent = _extent(shown)
+    if isinstance(times, int):
+        times = (times,)
+    chosen = shown[0].points.T.unique()[list(times)].tolist()
+    # A time chosen twice gets one column.
+    chosen = list(dict.fromkeys(chosen))
+    high_speed = _high_speed(shown)
+    fig, axes = _panels(shown, len(chosen), extent, high_speed)
+    for column, time in enumerate(chosen):
+        _draw_column(axes[:, column], shown, time, titles, extent, high_speed)
+    plt.close(fig)
+    return fig
+
+
+def video(*shown, titles=None, extent=None):
+    """Animate samples through every time of the first one, one row per sample.
+
+    The result shows as a player in a notebook, and `save("name.gif")` writes a file.
+    `titles` and `extent` are as in `samples`.
+    """
+    if extent is None:
+        extent = _extent(shown)
+    high_speed = _high_speed(shown)
+    fig, axes = _panels(shown, 1, extent, high_speed)
+    frames = []
+    for time in shown[0].points.T.unique().tolist():
+        frames.append(_draw_column(axes[:, 0], shown, time, titles, extent, high_speed))
+    animation = matplotlib.animation.ArtistAnimation(fig, frames, interval=_FRAME_MILLISECONDS)
+    plt.close(fig)
+    return animation
+
+
+def _panels(shown, columns, extent, high_speed):
+    """Return a figure of empty maps, one row per sample, with color bars and arrow keys."""
+    fig, axes = plt.subplots(
+        len(shown),
+        columns,
+        figsize=(6.4 * columns, 4.8 * len(shown)),
+        squeeze=False,
+        subplot_kw={"projection": shown[0].points.proj},
+    )
+    # Rows without a color bar leave its space empty when other rows have one.
+    has_colorbar = False
+    for sample in shown:
+        if not isinstance(sample, VelocitySample):
+            has_colorbar = True
+    for row, sample in enumerate(shown):
+        for ax in axes[row]:
+            _map(ax, sample.points.proj, extent)
+        if isinstance(sample, VelocitySample):
+            for ax in axes[row]:
+                _draw_key(ax, extent, high_speed, sample.units)
+            if has_colorbar:
+                # A hidden color bar takes the same space as a real one, so the maps line up.
+                colors = matplotlib.cm.ScalarMappable(cmap=_SCALAR_CMAP)
+                colorbar = fig.colorbar(colors, ax=axes[row], shrink=0.8)
+                colorbar.ax.set_visible(False)
+        else:
+            # The pointed ends mark that values beyond the range take the end colors.
+            colors = matplotlib.cm.ScalarMappable(norm=_scalar_norm(sample), cmap=_SCALAR_CMAP)
+            colorbar = fig.colorbar(colors, ax=axes[row], shrink=0.8, extend="both")
+            if sample.units is not None:
+                colorbar.set_label(sample.units)
+    return fig, axes
+
+
+def _draw_column(axes, shown, time, titles, extent, high_speed):
+    """Draw every sample at `time` down a column of axes and return what was drawn."""
+    drawn = []
+    for row, sample in enumerate(shown):
+        ax = axes[row]
+        title = sample.points.time_label(time)
+        if titles is not None:
+            title = f"{titles[row]}, {title}"
+        text = ax.text(
+            0,
+            1.03,
+            title,
+            transform=ax.transAxes,
+            fontsize="medium",
+        )
+        drawn.append(text)
+        if isinstance(sample, VelocitySample):
+            XY, UV = _frame(sample, time)
+            rows = _arrow_rows(XY, sample.points.grid, extent)
+            arrows = _draw_arrows(ax, XY[rows], UV[rows], extent, high_speed, _ARROW_COLOR)
+            drawn.append(arrows)
+        else:
+            drawn.append(_draw_scalar(ax, sample, time))
+    return drawn
 
 
 def _map(ax, proj, extent):
@@ -84,11 +187,11 @@ def _map(ax, proj, extent):
         axis.set_ticklabels([f"{offset / KM:g}" for offset in offsets])
 
 
-def _extent(samples):
+def _extent(shown):
     """Return the (left, right, bottom, top) that covers every sample."""
     lowers = []
     uppers = []
-    for sample in samples:
+    for sample in shown:
         XY = sample.points.XY.numpy()
         lowers.append(XY.min(axis=0))
         uppers.append(XY.max(axis=0))
@@ -105,7 +208,7 @@ def _frame(sample, time):
     return sample.points.XY[inside].numpy(), sample.values[inside].numpy()
 
 
-def _draw_scalar(ax, scalar, time, norm):
+def _draw_scalar(ax, scalar, time):
     """Draw a gridded scalar sample at `time` as an image and return it."""
     grid = scalar.points.grid
     if grid is None:
@@ -126,21 +229,38 @@ def _draw_scalar(ax, scalar, time, norm):
         # Each value fills the cell around its own grid point.
         shading="nearest",
         cmap=_SCALAR_CMAP,
-        norm=norm,
+        norm=_scalar_norm(scalar),
         rasterized=True,
         zorder=1,
     )
 
 
-def _arrow_rows(XY, grid, spacing):
-    """Return the rows of a frame that get arrows, about `spacing` apart on a grid."""
-    if grid is None:
-        return np.arange(len(XY))
-    # Neighboring rows are neighbors along x.
-    stride = max(1, round(spacing / abs(XY[1, 0] - XY[0, 0])))
-    rows = np.arange(stride // 2, grid[1], stride)
-    columns = np.arange(stride // 2, grid[2], stride)
-    return (rows[:, None] * grid[2] + columns[None, :]).reshape(-1)
+def _scalar_norm(scalar):
+    """Return a color scale over all but the most extreme 1% of the values."""
+    values = scalar.values.numpy()
+    finite = values[np.isfinite(values)]
+    if not finite.size:
+        return matplotlib.colors.Normalize(0, 1)
+    low, high = np.percentile(finite, (0.5, 99.5))
+    return matplotlib.colors.Normalize(low, high)
+
+
+def _high_speed(shown):
+    """Return a speed that most arrows stay under, so a few fast ones do not set the scale.
+
+    All velocity samples share it, so their arrows have one scale.
+    """
+    high_speed = 0.0
+    for sample in shown:
+        if not isinstance(sample, VelocitySample):
+            continue
+        speeds = sample.speed().values.numpy()
+        finite = speeds[np.isfinite(speeds)]
+        if finite.size:
+            high_speed = max(high_speed, np.percentile(finite, 95))
+    if high_speed == 0:
+        return 1.0
+    return high_speed
 
 
 def _arrow_spacing(extent):
@@ -149,18 +269,22 @@ def _arrow_spacing(extent):
     return max(right - left, top - bottom) / _ARROWS_ACROSS
 
 
-def _draw_velocity(ax, velocity, time, extent, high_speed):
-    """Draw a velocity sample at `time` as arrows and return them."""
-    XY, UV = _frame(velocity, time)
-    rows = _arrow_rows(XY, velocity.points.grid, _arrow_spacing(extent))
-    return _draw_arrows(ax, XY[rows], UV[rows], extent, high_speed, _ARROW_COLOR, _ARROW_WIDTH)
+def _arrow_rows(XY, grid, extent):
+    """Return the rows of a frame that get arrows, about `_arrow_spacing` apart on a grid."""
+    if grid is None:
+        return np.arange(len(XY))
+    # Neighboring rows are neighbors along x.
+    stride = max(1, round(_arrow_spacing(extent) / abs(XY[1, 0] - XY[0, 0])))
+    rows = np.arange(stride // 2, grid[1], stride)
+    columns = np.arange(stride // 2, grid[2], stride)
+    return (rows[:, None] * grid[2] + columns[None, :]).reshape(-1)
 
 
-def _draw_arrows(ax, XY, UV, extent, high_speed, color, width):
+def _draw_arrows(ax, XY, UV, extent, high_speed, color):
     """Draw the arrows `UV (n, 2)` centered on `XY (n, 2)` and return them.
 
     An arrow's length is the square root of its speed, and an arrow at `high_speed` is a
-    little longer than the arrows' spacing. `width` is a fraction of the panel's width.
+    little longer than the arrows' spacing.
     """
     # Matplotlib leaves out the arrows that are not finite.
     root_speed = np.sqrt(np.hypot(UV[:, 0], UV[:, 1]))[:, None]
@@ -179,28 +303,20 @@ def _draw_arrows(ax, XY, UV, extent, high_speed, color, width):
         pivot="mid",
         # Matplotlib would otherwise replace the shortest arrows with dots.
         minlength=0,
-        width=width,
-        # Head sizes are in shaft widths, so this gives every arrow the same head.
-        headwidth=5 * _ARROW_WIDTH / width,
-        headlength=6 * _ARROW_WIDTH / width,
-        headaxislength=5 * _ARROW_WIDTH / width,
+        width=_ARROW_WIDTH,
+        # Head sizes are in shaft widths.
+        headwidth=5,
+        headlength=6,
+        headaxislength=5,
         zorder=3,
     )
 
 
-def _draw_key(ax, extent, high_speed, units, x, y):
-    """Draw the arrow that shows the scale, at (x, y) in axes fractions."""
+def _draw_key(ax, extent, high_speed, units):
+    """Draw the arrow that shows the scale, above the top right of the panel."""
     # Matplotlib takes the scale from drawn arrows, so a hidden one carries it.
     corner = np.array([[extent[0], extent[2]]])
-    hidden = _draw_arrows(
-        ax,
-        corner,
-        np.zeros((1, 2)),
-        extent,
-        high_speed,
-        _KEY_COLOR,
-        _ARROW_WIDTH,
-    )
+    hidden = _draw_arrows(ax, corner, np.zeros((1, 2)), extent, high_speed, _KEY_COLOR)
     hidden.set_visible(False)
     reference = float(f"{high_speed:.1g}")
     label = f"{reference:g}"
@@ -208,146 +324,11 @@ def _draw_key(ax, extent, high_speed, units, x, y):
         label = f"{reference:g} {units}"
     ax.quiverkey(
         hidden,
-        x,
-        y,
+        0.85,
+        1.04,
         np.sqrt(reference),
         label,
         labelpos="E",
         coordinates="axes",
         color=_KEY_COLOR,
     )
-
-
-def _velocities(shown):
-    """Return the velocity samples among the samples."""
-    velocities = []
-    for sample in shown:
-        if isinstance(sample, VelocitySample):
-            velocities.append(sample)
-    return velocities
-
-
-def _high_speed(velocities):
-    """Return a speed that most arrows stay under, so a few fast ones do not set the scale."""
-    high_speed = 0.0
-    for velocity in velocities:
-        speeds = velocity.speed().values.numpy()
-        finite = speeds[np.isfinite(speeds)]
-        if finite.size:
-            high_speed = max(high_speed, np.percentile(finite, 95))
-    if high_speed == 0:
-        return 1.0
-    return high_speed
-
-
-def _scalar_norm(scalar):
-    """Return a color scale over all but the most extreme 1% of the values."""
-    values = scalar.values.numpy()
-    finite = values[np.isfinite(values)]
-    if not finite.size:
-        return matplotlib.colors.Normalize(0, 1)
-    low, high = np.percentile(finite, (0.5, 99.5))
-    return matplotlib.colors.Normalize(low, high)
-
-
-def _times(sample, times):
-    """Return the times with the given frame numbers, each one once."""
-    if isinstance(times, int):
-        times = (times,)
-    chosen = sample.points.T.unique()[list(times)].tolist()
-    return list(dict.fromkeys(chosen))
-
-
-def _panels(shown, columns, extent):
-    """Return a figure with one row of maps per sample, and its axes."""
-    fig, axes = plt.subplots(
-        len(shown),
-        columns,
-        figsize=(6.4 * columns, 4.8 * len(shown)),
-        squeeze=False,
-        subplot_kw={"projection": shown[0].points.proj},
-    )
-    # The velocities share one arrow scale.
-    velocities = _velocities(shown)
-    high_speed = _high_speed(velocities)
-    # Rows without a color bar leave its space empty when other rows have one.
-    has_colorbar = len(velocities) < len(shown)
-    for row, sample in enumerate(shown):
-        for ax in axes[row]:
-            _map(ax, sample.points.proj, extent)
-        if isinstance(sample, VelocitySample):
-            for ax in axes[row]:
-                _draw_key(ax, extent, high_speed, sample.units, 0.85, 1.04)
-            if has_colorbar:
-                # A hidden color bar takes the same space as a real one, so the maps line up.
-                colors = matplotlib.cm.ScalarMappable(cmap=_SCALAR_CMAP)
-                colorbar = fig.colorbar(colors, ax=axes[row], shrink=0.8)
-                colorbar.ax.set_visible(False)
-        else:
-            # The pointed ends mark that values beyond the range take the end colors.
-            colors = matplotlib.cm.ScalarMappable(norm=_scalar_norm(sample), cmap=_SCALAR_CMAP)
-            colorbar = fig.colorbar(colors, ax=axes[row], shrink=0.8, extend="both")
-            if sample.units is not None:
-                colorbar.set_label(sample.units)
-    return fig, axes
-
-
-def _draw_column(axes, shown, time, titles, extent):
-    """Draw every sample at `time` down a column of axes and return what was drawn."""
-    high_speed = _high_speed(_velocities(shown))
-    drawn = []
-    for row, sample in enumerate(shown):
-        ax = axes[row]
-        title = sample.points.time_label(time)
-        if titles is not None:
-            title = f"{titles[row]}, {title}"
-        text = ax.text(
-            0,
-            1.03,
-            title,
-            transform=ax.transAxes,
-            fontsize="medium",
-        )
-        drawn.append(text)
-        if isinstance(sample, VelocitySample):
-            drawn.append(_draw_velocity(ax, sample, time, extent, high_speed))
-        else:
-            norm = _scalar_norm(sample)
-            drawn.append(_draw_scalar(ax, sample, time, norm))
-    return drawn
-
-
-def samples(*shown, times=(0, -1), titles=None, extent=None):
-    """Plot samples at the chosen times, one row per sample and one column per time.
-
-    A scalar must be on a regular grid and is an image. Velocities are arrows whose
-    length is the square root of the speed. `times` is one frame number of the first
-    sample or several, where 0 is the first time and -1 the last, and every sample must
-    have those times. `extent` fixes the region (left, right, bottom, top), which
-    otherwise covers every sample.
-    """
-    if extent is None:
-        extent = _extent(shown)
-    shown_times = _times(shown[0], times)
-    fig, axes = _panels(shown, len(shown_times), extent)
-    for column, time in enumerate(shown_times):
-        _draw_column(axes[:, column], shown, time, titles, extent)
-    plt.close(fig)
-    return fig
-
-
-def video(*shown, titles=None, extent=None):
-    """Animate samples through every time of the first one, one row per sample.
-
-    The result shows as a player in a notebook, and `save("name.gif")` writes a file.
-    `titles` and `extent` are as in `samples`.
-    """
-    if extent is None:
-        extent = _extent(shown)
-    fig, axes = _panels(shown, 1, extent)
-    frames = []
-    for time in shown[0].points.T.unique().tolist():
-        frames.append(_draw_column(axes[:, 0], shown, time, titles, extent))
-    animation = matplotlib.animation.ArtistAnimation(fig, frames, interval=_FRAME_MILLISECONDS)
-    plt.close(fig)
-    return animation
