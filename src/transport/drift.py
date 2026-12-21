@@ -15,69 +15,87 @@ class Drift:
 
     Within a window the scalar is a pattern W carried at one velocity u,
     Z(t, x) = W(t, x - t u), where W has a Matérn covariance in time and position.
-    Every window of (2 * `half_width` + 1) ** 2 grid points and 3 consecutive times
-    gets its own covariance parameters and its own u by maximum likelihood, and u
+    A window is a square of grid points at 3 consecutive times, centered on a grid point.
+    In each one the scalar is standardized to mean 0 and standard deviation 1. Every
+    window gets its own covariance parameters and its own u by maximum likelihood, and u
     belongs to the window's center. Each time is then smoothed with a Gaussian kernel
     that weights each window by the inverse of its variance from the observed
     information. Set `smoothness` to 0.5, 1.5 or 2.5.
 
+    `window_length` is the side of the square, in the length units of the points. It is
+    rounded to the nearest length that has whole grid steps on both sides of the center.
+    `stride` is the distance between neighboring centers in x and y, in the same units and
+    rounded to whole grid steps, at least one. In time the windows move one step at a time.
+
     The scalar must be on a regular grid. The centers of the full windows are the only
-    points with an estimate, so the first and last times and `half_width` grid points
-    along each edge have none. `n_windows` and `points_per_window` give the number of
-    windows and the size of each, and are printed on creation. After `fit`, `velocity`
-    is the smoothed sample there, `velocity_raw` the estimate before smoothing, and
-    `variance (N, 2)` the variance of each raw component in squared units.
+    points with an estimate, so the first and last times and at least half a window along
+    each edge have none. `n_windows` and `points_per_window` give the number of windows and
+    the size of each, and are printed on creation. After `fit`, `velocity` is the smoothed
+    sample there, `velocity_raw` the estimate before smoothing, and `variance (N, 2)` the
+    variance of each raw component in squared units.
     """
 
-    def __init__(self, scalar, smoothness=2.5, half_width=4):
+    def __init__(self, scalar, window_length, stride, smoothness=1.5):
         if scalar.values.isnan().any():
             raise ValueError("The scalar contains NaN values.")
         if scalar.points.grid is None:
             raise ValueError("The scalar must be on a regular grid to cut windows from it.")
         self.scalar = scalar
         self.smoothness = smoothness
+        # Neighboring rows are neighbors along x.
+        self.spacing = (scalar.points.XY[1, 0] - scalar.points.XY[0, 0]).abs().item()
+        # The number of grid steps from the center of a window to its edge.
+        half_width = round(window_length / (2 * self.spacing))
+        if half_width < 1:
+            raise ValueError("The window is too short to reach the grid points next to its center.")
         self.half_width = half_width
+        # The number of grid steps from one center to the next.
+        self.center_step = max(1, round(stride / self.spacing))
 
         # A window spans one time before and one after its center, and `half_width` grid
         # points on each side of it in x and y.
         n_times, n_y, n_x = scalar.points.grid
         side = 2 * half_width + 1
         centers_t = n_times - 2
-        centers_y = n_y - 2 * half_width
-        centers_x = n_x - 2 * half_width
+        centers_y = len(range(half_width, n_y - half_width, self.center_step))
+        centers_x = len(range(half_width, n_x - half_width, self.center_step))
         if centers_t < 1 or centers_y < 1 or centers_x < 1:
             raise ValueError("The grid is too small to hold one full window.")
         self.points_per_window = 3 * side**2
         self.n_windows = centers_t * centers_y * centers_x
-        # Neighboring rows are neighbors along x.
-        self.spacing = (scalar.points.XY[1, 0] - scalar.points.XY[0, 0]).abs().item()
 
-        # The width is the distance between the window's outermost grid points.
+        # The two lengths after rounding. The width is between a window's outermost points.
         width = 2 * half_width * self.spacing
+        distance = self.center_step * self.spacing
         length_units = scalar.points.length_units
         if length_units == "m":
             width = width / KM
+            distance = distance / KM
             length_units = "km"
-        description = f"3 times of {side} x {side} grid points"
+        units = ""
         if length_units is not None:
-            description = f"{description}, {width:.4g} {length_units} wide"
-        print(f"{self.n_windows} windows of {self.points_per_window} points each ({description})")
+            units = f" {length_units}"
+        print(f"{self.n_windows} windows of {self.points_per_window} points each")
+        print(f"  Window: 3 times of {side} x {side} grid points, {width:.4g}{units} wide")
+        print(f"  Stride: {distance:.4g}{units}")
 
         self.scaling = Scaling(scalar.points)
 
-    def fit(self, batch_size=None, max_steps=200, lr=0.05, chunk=512, device="cpu"):
+    def fit(self, max_steps=200, lr=0.05, chunk=512, device="cpu"):
         """Fit every window, `chunk` windows at a time, then smooth.
 
-        Each window takes `max_steps` steps of Adam at learning rate `lr`. Each step uses
-        `batch_size` random points of every window, where None takes all of them, except
-        the last tenth of the steps, which use all of them. The smoothing bandwidth is the
-        window's half width; call `smooth` to change it.
+        Each window takes `max_steps` steps of Adam at learning rate `lr`, on all of its
+        points. The smoothing bandwidth is the window's half width; call `smooth` to
+        change it.
         """
         points = self.scalar.points
-        windows, centers, centers_grid = _window_rows(points.grid, self.half_width)
+        windows, centers, centers_grid = _window_rows(
+            points.grid,
+            self.half_width,
+            self.center_step,
+        )
         TXY = self.scaling.to_model(points).to(device)
         Z = self.scalar.values.to(device)
-        Z = (Z - Z.mean()) / Z.std()
 
         half_width_length = self.half_width * self.spacing
         half_width_model = half_width_length / self.scaling.length_scale
@@ -95,8 +113,7 @@ class Drift:
             velocity, variance = _fit_windows(
                 gp,
                 TXY[rows],
-                Z[rows],
-                batch_size,
+                _standardize_windows(Z[rows]),
                 max_steps,
                 lr,
             )
@@ -155,11 +172,11 @@ class DriftGP(gpytorch.models.ExactGP):
         batch_shape = torch.Size((n_windows,))
         likelihood = gpytorch.likelihoods.GaussianLikelihood(batch_shape=batch_shape)
         super().__init__(None, None, likelihood)
-        self.likelihood.noise = 0.1
+        self.likelihood.noise = 0.05
 
         # Every window starts at rest.
         self.velocity = nn.Parameter(torch.zeros(n_windows, 1, 2))
-        # The scalar is standardized before fitting, so the mean is fixed at zero.
+        # Every window is standardized before fitting, so the mean is fixed at zero.
         self.mean_module = gpytorch.means.ZeroMean(batch_shape=batch_shape)
 
         matern = gpytorch.kernels.MaternKernel(
@@ -182,17 +199,18 @@ class DriftGP(gpytorch.models.ExactGP):
         return gpytorch.distributions.MultivariateNormal(mean, covariance)
 
 
-def _window_rows(grid, half_width):
-    """Return the rows of every full window, the rows of their centers and the centers' grid.
+def _window_rows(grid, half_width, center_step):
+    """Return the rows of the windows, the rows of their centers and the centers' grid.
 
     A center is a grid point with a full window around it: `half_width` points on each
-    side in x and y, and one time before and one after. The windows have shape
+    side in x and y, and one time before and one after. The centers are every
+    `center_step`-th such point along x and y, at every time. The windows have shape
     (n_windows, n_points) and the centers' grid is (n_times, n_y, n_x).
     """
     n_t, n_y, n_x = grid
     t = torch.arange(1, n_t - 1)
-    y = torch.arange(half_width, n_y - half_width)
-    x = torch.arange(half_width, n_x - half_width)
+    y = torch.arange(half_width, n_y - half_width, center_step)
+    x = torch.arange(half_width, n_x - half_width, center_step)
     t_index, y_index, x_index = torch.meshgrid(t, y, x, indexing="ij")
     # The row of grid point (t, y, x), with x varying fastest.
     centers = (t_index * n_y * n_x + y_index * n_x + x_index).reshape(-1)
@@ -205,12 +223,20 @@ def _window_rows(grid, half_width):
     return windows, centers, centers_grid
 
 
-def _fit_windows(gp, TXY, Z, batch_size, max_steps, lr):
+def _standardize_windows(Z):
+    """Return `Z (n_windows, n_points)` with mean 0 and standard deviation 1 in every window."""
+    mean = Z.mean(dim=1, keepdim=True)
+    deviation = Z.std(dim=1, keepdim=True)
+    # A window where the scalar is constant has nothing to divide by and stays at 0.
+    deviation[deviation == 0] = 1.0
+    return (Z - mean) / deviation
+
+
+def _fit_windows(gp, TXY, Z, max_steps, lr):
     """Maximize every window's exact likelihood at once.
 
     `TXY (n_windows, n_points, 3)` and `Z (n_windows, n_points)` hold every window's
-    points. Each step takes the same `batch_size` random positions in every window,
-    except the last tenth of the steps, which take all of them.
+    points.
 
     Returns the velocities `(n_windows, 2)` and their variances `(n_windows, 2)` from
     the observed information, both in model units. A window whose information is not
@@ -219,29 +245,17 @@ def _fit_windows(gp, TXY, Z, batch_size, max_steps, lr):
     mll = gpytorch.mlls.ExactMarginalLogLikelihood(gp.likelihood, gp)
     optimizer = torch.optim.Adam(gp.parameters(), lr=lr)
     gp.train()
-    # The variances below assume the fit sits at the maximum of the likelihood of all
-    # the points, so the last steps move it there.
-    full_start = max_steps - max_steps // 10
+    # In training mode GPyTorch only accepts its stored training inputs.
+    gp.set_train_data(TXY, Z, strict=False)
     with exact():
         for step in range(max_steps):
-            if batch_size is None or step >= full_start:
-                batch_TXY = TXY
-                batch_Z = Z
-            else:
-                # The same positions in every window, which are different points.
-                columns = torch.randperm(TXY.shape[1], device=TXY.device)[:batch_size]
-                batch_TXY = TXY[:, columns]
-                batch_Z = Z[:, columns]
-            # In training mode GPyTorch only accepts its stored training inputs.
-            gp.set_train_data(batch_TXY, batch_Z, strict=False)
-            output = gp(batch_TXY)
+            output = gp(TXY)
             # Windows share no parameters, so the sum fits each one on its own.
-            loss = -mll(output, batch_Z).sum()
+            loss = -mll(output, Z).sum()
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
 
-        gp.set_train_data(TXY, Z, strict=False)
         # The observed information is minus the second derivative of each window's log
         # likelihood in its velocity. GPyTorch divides the log likelihood by the number
         # of points, so it is multiplied back.
