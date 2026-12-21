@@ -17,28 +17,32 @@ from pathlib import Path
 
 # ----------------------------------------------------------------------------- settings
 
-CENTER = (-82, 35)                      # longitude, latitude of the region's center
-REGION = "Georgia and the Carolinas"    # what the region covers, or None
-SIDE = 450                              # side of the square region, in km
-HOURS = 4                               # hours after the first image
-FACTOR = 5                             # keep every FACTOR-th point of HRRR's 3 km grid
+SIDE = 420                              # side of each square region, in km
+HOURS = 4                              # hours after the first image
+FACTOR = 2                              # keep every FACTOR-th point of HRRR's 3 km grid
 VARIABLE = "water_vapor"                # "water_vapor" or "dewpoint"
 
-CHOSEN = [                              # (first time in UTC, pressure level in mb)
-    ("2024-12-28 06:00", 700),
-    ("2024-09-18 06:00", 500),
-    ("2024-07-01 06:00", 300),
+# One region and time per case: `place` names the region in the text and tables (or None
+# for its coordinates), `center` is (longitude, latitude), `date` the first time in UTC and
+# `level` the pressure level in mb. A case can also set its own "side" in km.
+CASES = [
+    {"place": "Michigan", "center": (-86, 45), "date": "2024-05-20 06:00", "level": 500},
+    {"place": "Michigan", "center": (-86, 45), "date": "2024-05-20 06:00", "level": 600},
+    {"place": "Michigan", "center": (-86, 45), "date": "2024-05-20 06:00", "level": 700},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 500},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 600},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 700},
 ]
-FIGURE_CASES = [0, 2]                   # positions in CHOSEN for Figure 1; the first is also Figure 2
+FIGURE_CASES = [0,1,2,3,4,5]                   # positions in CASES for Figure 1; the first is also Figure 2
 
 SEED = 0
 FLOW = {"hidden": 48, "depth": 4, "n_blocks": 4}
 MODEL = {
     "smoothness": 1.5,
     "lengthscale_km": 225,
-    "time_lengthscale_hours": 16,
+    "time_lengthscale_hours": 12,
     "noise_fraction": 0.01,             # starting noise variance, as a fraction of the variance
-    "lengthscale_per_side": 5,
+    "lengthscale_per_side": 4,
 }
 FIT = {
     "batch_size": 3000,
@@ -48,9 +52,9 @@ FIT = {
     "lr_flow": 0.004,
     "lr_covariance": 0.02,
     "lr_noise": 0.01,
-    "log_every": 50,
+    "log_every": 150,
 }
-DRIFT = {"window_km": 100, "stride_km": 25, "smoothness": 1.5, "max_steps": 100, "chunk": 64}
+DRIFT = {"window_km": 120, "stride_km": 30, "smoothness": 1.5, "max_steps": 100, "chunk": 64}
 BANDWIDTHS_KM = [12, 24, 48, 96]
 OPTICAL_FLOW = {"attachment": 15}
 DEVICE = "cuda"
@@ -59,6 +63,10 @@ OUT = Path("hrrr_output")               # where section.tex and figures/ are wri
 FIGURE_PATH = "figures"                 # the figures' folder as the paper sees it (/figures in Overleaf)
 MODEL_SECTION = r"Section~\ref{sec:trgauss}"
 RED = False                             # True puts the whole section in red
+# True skips the slow fits, to check the text, tables and figures quickly. The HRRR data,
+# Figure 1 and TV-L1 stay real; the transport and drift estimates are made up from the HRRR
+# wind, and the fitted parameters are the starting values. The section then says so in red.
+FAKE_FITS = False
 
 # ----------------------------------------------------------------------------- constants
 
@@ -80,54 +88,82 @@ SCALAR_WORDS = {
 }
 
 
-def case_key(date, level):
-    """The name of a case's files: its first time and level, as in 2024-09-18_0600_500mb."""
-    return f"{date[:10]}_{date[11:13]}{date[14:16]}_{level}mb"
+def case_key(case):
+    """A case's name in messages: its place, first time and level, as in
+    arkansas_2024-06-25_0000_700mb."""
+    date = case["date"]
+    key = f"{date[:10]}_{date[11:13]}{date[14:16]}_{case['level']}mb"
+    if case.get("place"):
+        key = case["place"].lower().replace(" ", "_") + "_" + key
+    return key
+
+
+def degrees(center, digits=None):
+    """(lon, lat) as 90.15$^\\circ$W, 36.54$^\\circ$N."""
+    lon, lat = center
+    number = (lambda value: f"{value:g}") if digits is None else (lambda value: f"{value:.{digits}f}")
+    return (f"{number(abs(lon))}$^\\circ${'W' if lon < 0 else 'E'}, "
+            f"{number(abs(lat))}$^\\circ${'N' if lat >= 0 else 'S'}")
 
 
 # ----------------------------------------------------------------------------- run
 
 
-def run_case(date, level, shown=False):
-    """Fit the transport model and both baselines to one case, and draw Figure 2 if the
-    case is the first one shown. Return the numbers the section uses and, when `shown`,
-    the case's scalar and wind for Figure 1."""
-    import inspect
+def made_up(wind, shrink, noise, seed):
+    """A made-up estimate of `wind` for FAKE_FITS: the HRRR wind, shrunk and with noise."""
+    import torch
 
+    generator = torch.Generator().manual_seed(seed)
+    values = wind.values * shrink
+    # rms() is on scalar samples, so the noise in each component is set from the speed's.
+    size = noise * wind.speed().rms() / 2**0.5
+    values = values + size * torch.randn(values.shape, generator=generator)
+    return wind.replace(wind.points, values)
+
+
+def fit_transport(scalar, wind, with_l0):
+    """Fit the transport model to one case, with or without the temporal lengthscale.
+
+    Return (estimate, model): the estimated wind at the points of `wind`, and the fitted
+    values the section uses. Without l0 the temporal lengthscale is infinite, so the
+    covariance does not decay in time along particles."""
     import torch
 
     import transport
 
-    name = case_key(date, level)
+    # Both fits of a case start from the same flow and draw the same batches.
     torch.manual_seed(SEED)
-    scalar, wind = transport.hrrr.load(date=date, hours=HOURS, level=level, center=CENTER,
-                                       side=SIDE, factor=FACTOR, variable=VARIABLE)
-    print(f"{name}: wind RMS {wind.speed().rms():.2f} {wind.units}", flush=True)
-
+    # The gradient of an infinite lengthscale is zero, so the fit leaves it infinite.
+    time_lengthscale = math.inf
+    if with_l0:
+        time_lengthscale = MODEL["time_lengthscale_hours"] * HOUR
     scaling = transport.Scaling(scalar.points)
     flow = transport.NeuralFlow(scaling, **FLOW)
-    arguments = {
-        "flow": flow,
-        "smoothness": MODEL["smoothness"],
-        "mean": scalar.mean(),
-        "variance": scalar.variance(),
-        "lengthscale": MODEL["lengthscale_km"] * KM,
-        "time_lengthscale": MODEL["time_lengthscale_hours"] * HOUR,
-        "noise_variance": MODEL["noise_fraction"] * scalar.variance(),
-        "lengthscale_per_side": MODEL["lengthscale_per_side"],
-    }
-    # Only the lengthscale varies in space. While the code still has an amplitude, one
-    # center per side makes it 1 everywhere.
-    if "amplitude_per_side" in inspect.signature(transport.TransportGP).parameters:
-        arguments["amplitude_per_side"] = 1
-    gp = transport.TransportGP(**arguments)
-    transport.fit_scalar(gp, scalar, reference=wind, device=DEVICE, **FIT)
-    estimate = flow.velocity.sample(wind.points, device=DEVICE)
+    gp = transport.TransportGP(
+        flow=flow,
+        smoothness=MODEL["smoothness"],
+        mean=scalar.mean(),
+        variance=scalar.variance(),
+        lengthscale=MODEL["lengthscale_km"] * KM,
+        time_lengthscale=time_lengthscale,
+        noise_variance=MODEL["noise_fraction"] * scalar.variance(),
+        lengthscale_per_side=MODEL["lengthscale_per_side"],
+    )
+    if FAKE_FITS:
+        # No fit: the parameters stay at their starting values.
+        estimate = made_up(wind, 0.95 if with_l0 else 0.9, 0.15 if with_l0 else 0.2,
+                           SEED + (0 if with_l0 else 1))
+    else:
+        transport.fit_scalar(gp, scalar, reference=wind, device=DEVICE, **FIT)
+        estimate = flow.velocity.sample(wind.points, device=DEVICE)
 
+    time_lengthscale_hours = None
+    if with_l0:
+        time_lengthscale_hours = gp.time_lengthscale / HOUR
     first_layer = flow.blocks[0][0]
     model = {
         "variance": gp.variance,
-        "time_lengthscale_hours": gp.time_lengthscale / HOUR,
+        "time_lengthscale_hours": time_lengthscale_hours,
         "lengthscale_km": gp.matern.lengthscale[0, 1].item() * flow.scaling.length_scale / KM,
         "lengthscale_range_km": [value / KM for value in gp.lengthscale_range],
         "noise_variance": gp.noise_variance,
@@ -142,16 +178,50 @@ def run_case(date, level, shown=False):
     del gp, flow
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+    return estimate, model
+
+
+def run_case(case, shown=False):
+    """Fit the transport model, with and without the temporal lengthscale, and both
+    baselines to one case, and draw Figure 2 if the case is the first one shown. Return the
+    numbers the section uses and, when `shown`, the case's scalar and wind for Figure 1."""
+    import torch
+
+    import transport
+
+    date, level = case["date"], case["level"]
+    side = case.get("side", SIDE)
+    name = case_key(case)
+    scalar, wind = transport.hrrr.load(date=date, hours=HOURS, level=level, center=case["center"],
+                                       side=side, factor=FACTOR, variable=VARIABLE)
+    print(f"{name}: wind RMS {wind.speed().rms():.2f} {wind.units}", flush=True)
+
+    print(f"{name}: transport model with the temporal lengthscale", flush=True)
+    estimate, model = fit_transport(scalar, wind, with_l0=True)
+    print(f"{name}: transport model without the temporal lengthscale", flush=True)
+    estimate_without_l0, model_without_l0 = fit_transport(scalar, wind, with_l0=False)
 
     drift = transport.Drift(scalar, window_length=DRIFT["window_km"] * KM,
                             stride=DRIFT["stride_km"] * KM, smoothness=DRIFT["smoothness"])
-    drift.fit(max_steps=DRIFT["max_steps"], chunk=DRIFT["chunk"], device=DEVICE)
-    drift.choose_bandwidth([value * KM for value in BANDWIDTHS_KM])
+    if FAKE_FITS:
+        # No fit: the window centers are the real ones, the velocities made up there.
+        from transport.drift import _window_rows
+
+        points = scalar.points
+        _, centers, centers_grid = _window_rows(points.grid, drift.half_width, drift.center_step)
+        common = points.replace(points.TXY[centers], grid=centers_grid)
+        drift_velocity = made_up(wind.at(common), 0.8, 0.25, SEED + 2)
+        bandwidth_km = BANDWIDTHS_KM[len(BANDWIDTHS_KM) // 2]
+    else:
+        drift.fit(max_steps=DRIFT["max_steps"], chunk=DRIFT["chunk"], device=DEVICE)
+        drift.choose_bandwidth([value * KM for value in BANDWIDTHS_KM])
+        drift_velocity = drift.velocity
+        bandwidth_km = drift.bandwidth / KM
     drift_info = {
         "half_width": drift.half_width,
         "spacing_km": drift.spacing / KM,
         "center_step": drift.center_step,
-        "bandwidth_km": drift.bandwidth / KM,
+        "bandwidth_km": bandwidth_km,
     }
 
     optical_flow = transport.OpticalFlow(scalar, **OPTICAL_FLOW)
@@ -161,13 +231,18 @@ def run_case(date, level, shown=False):
         "key": name,
         "date": date,
         "level": level,
+        "place": case.get("place"),
+        "center": list(case["center"]),
+        "side_km": side,
         "scalar": scalar,
         "wind": wind,
         "estimate": estimate,
-        "drift": drift.velocity,
+        "drift": drift_velocity,
         "drift_info": drift_info,
         "optical_flow": optical_flow.velocity,
         "model": model,
+        "estimate_without_l0": estimate_without_l0,
+        "model_without_l0": model_without_l0,
     }
     draw_estimate(result)
     summary = summarize(result)
@@ -204,12 +279,17 @@ def summarize(result):
     }
     grid = common.grid
     model = result["model"]
+    without = result["model_without_l0"]
+    e_without = result["estimate_without_l0"].at(wind.points).values.numpy() - v
     date = result["date"]
     labels = [wind.points.time_label(t) for t in times]
     return {
         "key": result["key"],
         "date": date[:10],
         "level": result["level"],
+        "place": result["place"],
+        "center": result["center"],
+        "side_km": result["side_km"],
         "first_time": labels[0].replace(" UTC", ""),
         "last_time": labels[-1].replace(" UTC", ""),
         "middle_time": labels[len(labels) // 2],
@@ -229,6 +309,14 @@ def summarize(result):
         "lengthscale_range_km": model["lengthscale_range_km"],
         "noise_variance": model["noise_variance"],
         "model": model,
+        "without_l0": {
+            "sigma": without["variance"] ** 0.5,
+            "lengthscale_km": without["lengthscale_km"],
+            "lengthscale_range_km": without["lengthscale_range_km"],
+            "noise_variance": without["noise_variance"],
+            "rmse": float(np.sqrt((e_without**2).sum(axis=1).mean())),
+            "nrmse": _nrmse(e_without, v),
+        },
         "drift_info": result["drift_info"],
         "common_grid": list(grid),
         "n_common": int(len(truth)),
@@ -246,13 +334,14 @@ def draw_estimate(result):
 
     import transport
 
-    if result["key"] != case_key(*CHOSEN[FIGURE_CASES[0]]):
+    if result["key"] != case_key(CASES[FIGURE_CASES[0]]):
         return
     folder = OUT / "figures"
     folder.mkdir(parents=True, exist_ok=True)
+    estimate_title = "Made-up estimate" if FAKE_FITS else "Estimate"
     fig = transport.plot.samples(result["wind"], result["estimate"], times=HOURS // 2,
-                                 across="samples", titles=["HRRR wind", "Estimate"])
-    fig.savefig(folder / "estimate.pdf", bbox_inches="tight")
+                                 across="samples", titles=["HRRR wind", estimate_title])
+    fig.savefig(folder / "estimate.pdf")
     plt.close(fig)
 
 
@@ -265,6 +354,7 @@ def figure_cases(fields, labels):
     """
     import matplotlib
     import matplotlib.pyplot as plt
+    import numpy as np
 
     from transport import plot
 
@@ -275,6 +365,7 @@ def figure_cases(fields, labels):
         fig, axes = plt.subplots(
             rows, 4, figsize=(plot._PANEL_WIDTH * 4, plot._PANEL_HEIGHT * rows), squeeze=False,
             layout="constrained", subplot_kw={"projection": fields[0][0].points.proj})
+        keys = []
         for row, ((scalar, wind), label) in enumerate(zip(fields, labels)):
             extent = plot._extent([scalar, wind])
             scale, _ = plot._scales([scalar, wind], False)
@@ -287,10 +378,14 @@ def figure_cases(fields, labels):
                 plot._draw_time([ax], [scalar], time, None, extent, [scale], high)
             ax = axes[row, 3]
             plot._map(ax, wind.points.proj, extent)
-            plot._draw_key(ax, extent, high, wind.units)
             plot._draw_time([ax], [wind], middle, None, extent, [None], high)
             colorbar = fig.colorbar(scale, ax=axes[row, :3], shrink=0.8, extend="both")
             colorbar.set_label(f"{SCALAR_WORDS[VARIABLE][0]} ({scalar.units})")
+            # Each case has its own wind speeds, so each row has its own scale arrow beside
+            # its wind panel. The room is kept now; the arrow is drawn once the layout is final.
+            wind_axes = np.array([[ax]])
+            slot = plot._key_slot(fig, wind_axes, [None])
+            keys.append((slot, wind_axes, wind, extent, high))
             # The case's name, in bold, left of the row's y labels.
             axes[row, 0].text(-0.42, 0.5, label, transform=axes[row, 0].transAxes, rotation=90,
                               ha="center", va="center", fontweight="semibold")
@@ -301,7 +396,9 @@ def figure_cases(fields, labels):
         for ax in axes[:, 1:].ravel():
             ax.set_ylabel("")
             ax.tick_params(labelleft=False)
-        fig.savefig(folder / "cases.pdf", bbox_inches="tight", pad_inches=0.04)
+        for slot, wind_axes, wind, extent, high in keys:
+            plot._draw_side_key(fig, slot, wind_axes, [wind], [None], extent, high)
+        fig.savefig(folder / "cases.pdf")
         plt.close(fig)
 
 
@@ -338,13 +435,13 @@ def figure_nrmse_against_rms(summaries):
         methods = [Line2D([], [], color=METHOD_COLORS[key], lw=1.6, label=label)
                    for key, label in METHODS]
         cases = [Line2D([], [], ls="none", marker=CASE_MARKERS[i % len(CASE_MARKERS)],
-                        color="#666666", markersize=4.6, label=s["label"])
+                        color="#666666", markersize=4.6, label=s["tag"])
                  for i, s in enumerate(summaries)]
         first = ax.legend(handles=methods, frameon=False, loc="upper left", title="Method",
                           title_fontsize=6.5, alignment="left")
         ax.add_artist(first)
         ax.legend(handles=cases, frameon=False, loc="upper left", bbox_to_anchor=(0.27, 1.0),
-                  title="Date", title_fontsize=6.5, alignment="left")
+                  title="Case", title_fontsize=6.5, alignment="left")
         fig.savefig(folder / "nrmse_against_rms.pdf")
         plt.close(fig)
 
@@ -357,30 +454,56 @@ def word(n):
 
 
 def label_cases(summaries):
-    """Give each case its date as a label: 2024-09-18 in tables, 18 September 2024 in the
-    text. Cases that share a date also get what tells them apart, the first time or the
-    level, in parentheses."""
-    import datetime
-    from collections import defaultdict
+    """Name each case for the tables, the text and the figures.
 
-    same_day = defaultdict(list)
+    `label` is its first cell in a table: the place when the cases are in different regions
+    (its coordinates when it has no place), else its date. `phrase` follows "the case" in
+    the text: "over Arkansas", or "of 18 September 2024" in one region, with the level when
+    the levels differ. `tag` names it in a figure: the label, with the level when they differ.
+    Cases that would get the same name also get their date or first time.
+    """
+    import datetime
+    from collections import Counter
+
+    several_levels = len({s["level"] for s in summaries}) > 1
+    several_regions = len({(tuple(s["center"]), s["side_km"]) for s in summaries}) > 1
     for s in summaries:
-        same_day[s["date"]].append(s)
-    for date, group in same_day.items():
-        moment = datetime.date.fromisoformat(date)
-        text = f"{moment.day} {moment:%B %Y}"
-        times = len({s["first_time"] for s in group}) == len(group)
-        levels = len({s["level"] for s in group}) == len(group)
-        for s in group:
-            if len(group) == 1:
-                extra = ""
-            elif times:
-                extra = f" ({s['first_time']} UTC)"
-            elif levels:
-                extra = f" ({s['level']}mb)"
-            else:
-                extra = f" ({s['first_time']} UTC, {s['level']}mb)"
-            s["label"], s["prose"] = date + extra, text + extra
+        moment = datetime.date.fromisoformat(s["date"])
+        s["day"] = f"{moment.day} {moment:%B %Y}"
+        if several_regions:
+            s["label"] = s["place"] or degrees(s["center"], 2)
+            s["phrase"] = f"over {s['place']}" if s["place"] else f"centered at {degrees(s['center'], 2)}"
+        else:
+            s["label"], s["phrase"] = s["date"], f"of {s['day']}"
+    # Names that repeat get what tells the cases apart: the date, then the first time.
+    for extra_label, extra_phrase in ((lambda s: f", {s['date']}", lambda s: f" on {s['day']}"),
+                                      (lambda s: f" ({s['first_time']} UTC)", lambda s: f" ({s['first_time']} UTC)")):
+        counts = Counter((s["label"], s["level"] if several_levels else None) for s in summaries)
+        for s in summaries:
+            if counts[(s["label"], s["level"] if several_levels else None)] > 1:
+                if extra_label(s) not in s["label"]:
+                    s["label"] += extra_label(s)
+                    s["phrase"] += extra_phrase(s)
+    for s in summaries:
+        s["tag"] = s["label"] + (f", {s['level']} mb" if several_levels else "")
+        if several_levels:
+            s["phrase"] += f" at {s['level']}mb"
+
+
+def phrases(cases):
+    """The cases' phrases joined, with a shared first word said once: "over Arkansas and
+    South Carolina", "of 18 September and 27 December 2024"."""
+    words = [c["phrase"].split(" ", 1) for c in cases]
+    if len(cases) > 1 and len({first for first, _ in words}) == 1 and all(len(w) == 2 for w in words):
+        return words[0][0] + " " + join(rest for _, rest in words)
+    return join(c["phrase"] for c in cases)
+
+
+def first_of_date(summaries, i):
+    """The case's label in a table, or nothing when the row above has the same one."""
+    if i > 0 and summaries[i - 1]["label"] == summaries[i]["label"]:
+        return ""
+    return summaries[i]["label"]
 
 
 def join(items):
@@ -463,12 +586,22 @@ def render(summaries):
     spacing = first["spacing_km"]
     grid = first["grid"]
     rms = [s["rms"] for s in summaries]
-    lon, lat = CENTER
-    center = (f"{abs(lon):g}$^\\circ${'W' if lon < 0 else 'E'}, "
-              f"{abs(lat):g}$^\\circ${'N' if lat >= 0 else 'S'}")
     label_cases(summaries)
     shown_cases = [summaries[i] for i in FIGURE_CASES]
     lead_case = shown_cases[0]
+    # When every case is at the same pressure level, the text says it once and the
+    # tables and figures leave it out.
+    levels = sorted({s["level"] for s in summaries})
+    one_level = len(levels) == 1
+    at_level = f"at {levels[0]}mb" if one_level else "at one pressure level"
+    # The cases are in one region, or each in its own, of one side or several.
+    regions = {(tuple(s["center"]), s["side_km"]) for s in summaries}
+    one_region = len(regions) == 1
+    sides = sorted({s["side_km"] for s in summaries})
+    one_side = len(sides) == 1
+    grids = {tuple(s["grid"][1:]) for s in summaries}
+    level_column = "" if one_level else " & Level (mb)"
+    first_head = "Date" if one_region else "Case"
     text = []
     add = text.append
 
@@ -478,24 +611,33 @@ def render(summaries):
 
 \paragraph*{Data} The High-Resolution Rapid Refresh (HRRR) model, developed by NOAA, delivers high-resolution, short-term weather forecasts on a 3km grid with hourly updates \citep{dowell2022high}. It is a numerical weather prediction model, which integrates the governing equations of atmospheric motion forward in time, so that within the model the wind and the scalar fields it transports are dynamically consistent by construction. At each initialization hour, a data assimilation step combines the previous short-range forecast with observations from many sources, including radiosondes, aircraft, surface stations, radar, satellite radiances, and DMW. The model is then integrated forward to issue forecasts extending 18 to 48 hours ahead. DMW is thus only one component of a much broader assimilation system, its influence is mediated by the other observations and by the model dynamics, and the wind fields after initialization are generated by the model itself. For the purpose of evaluating whether a method can recover the velocity that transported a scalar field, the HRRR wind is therefore the natural reference, because it is the velocity field the model used to advect the scalar. We emphasize that our method uses only the scalar fields for estimation. The HRRR wind fields are not used at any stage of the estimation procedure and serve purely for validation.
 """)
-    covers = f" that covers {REGION}" if REGION else ""
-    if n == 1:
-        opening = (f"We consider one case, in a square region of side {SIDE:g}km centered at "
-                   f"{center}{covers}. The case consists of")
+    place = first["place"]
+    if one_region:
+        where = f"a square of side {sides[0]:g}km centered at {degrees(first['center'])}"
+        if place:
+            where += f", over {place}"
+        opening = (f"We consider one case, in {where}. The case consists of" if n == 1 else
+                   f"We consider {word(n)} cases in a common region, {where}. Each case consists of")
+    elif one_side:
+        opening = (f"We consider {word(n)} cases, each in its own square region of side "
+                   f"{sides[0]:g}km, centered at the point given in Table~\\ref{{tab:hrrr-cases}}. "
+                   f"Each case consists of")
     else:
-        opening = (f"We consider {word(n)} cases in a common region, a square of side "
-                   f"{SIDE:g}km centered at {center}{covers}. Each case consists of")
+        opening = (f"We consider {word(n)} cases, each in its own square region, of the side and "
+                   f"center given in Table~\\ref{{tab:hrrr-cases}}. Each case consists of")
+    if len(grids) == 1:
+        size = f"${grid[2]} \\times {grid[1]} = {grid[1] * grid[2]:,}$ locations"
+    else:
+        counts = sorted(g[0] * g[1] for g in grids)
+        size = f"between {counts[0]:,} and {counts[-1]:,} locations"
     if FACTOR == 1:
-        resolution = (f"Each image has ${grid[2]} \\times {grid[1]} = {grid[1] * grid[2]:,}$ "
-                      f"locations on the 3km grid of HRRR, which form the set $D$.")
+        resolution = f"Each image has {size} on the 3km grid of HRRR, which form the set $D$."
     else:
         every = ORDINALS.get(FACTOR, f"{FACTOR}th")
         resolution = (f"HRRR is produced on a 3km grid, but we use every {every} grid point, so "
-                      f"that each image has ${grid[2]} \\times {grid[1]} = "
-                      f"{grid[1] * grid[2]:,}$ locations {spacing:g}km apart, which form the set $D$.")
-    add(f"\\paragraph*{{{'The case' if n == 1 else 'Cases'}}} {opening} {word(n_images)} hourly HRRR forecasts at one pressure level, all from the "
-        f"run initialized an hour before the first, so that none is an analysis. In the notation "
-        f"of the previous sections, $Z_t(x)$ is {scalar_long} at the given pressure level, "
+                      f"that each image has {size} {spacing:g}km apart, which form the set $D$.")
+    add(f"\\paragraph*{{{'The case' if n == 1 else 'Cases'}}} {opening} {word(n_images)} hourly HRRR forecasts {at_level}. In the notation "
+        f"of the previous sections, $Z_t(x)$ is {scalar_long} {at_level if one_level else 'at the given pressure level'}, "
         f"location $x$ and time $t$, and the velocity to be estimated is the horizontal wind at "
         f"that level. {resolution} We denote the {word(n_images)} times by "
         f"$t_0, \\dots, t_{{{H}}}$. To describe the strength of the wind in a case we use its "
@@ -504,32 +646,52 @@ def render(summaries):
     \text{{RMS}} = \Bigg(\frac{{1}}{{{n_images}|D|}}\sum_{{i=0}}^{{{H}}}\sum_{{x\in D}}\lVert v(t_i,x)\rVert^2 \Bigg)^{{1/2}},
 \end{{align*}}""")
     if n == 1:
-        cases = (f"where $v$ is the HRRR wind. The case starts on {summaries[0]['prose']}, and "
-                 f"its RMS wind is {rms[0]:.1f}~{units} (Table~\\ref{{tab:hrrr-cases}}). "
+        cases = (f"where $v$ is the HRRR wind. The case starts on {first['day']}, and its RMS "
+                 f"wind is {rms[0]:.1f}~{units} (Table~\\ref{{tab:hrrr-cases}}). "
                  f"Figure~\\ref{{fig:hrrr-cases}} shows it.")
     else:
         increasing = all(a < b for a, b in zip(rms, rms[1:]))
         order = ("in the order listed their RMS wind increases from" if increasing
                  else "their RMS wind ranges from")
-        cases = (f"where $v$ is the HRRR wind. The cases start on {join(s['prose'] for s in summaries)}, "
-                 f"and {order} {min(rms):.1f} to {max(rms):.1f}~{units} "
-                 f"(Table~\\ref{{tab:hrrr-cases}}). Figure~\\ref{{fig:hrrr-cases}} shows the "
-                 f"{plural(len(shown_cases), 'case')} of {join(s['prose'] for s in shown_cases)}.")
-    shown = [s["prose"] for s in shown_cases]
+        cases = (f"where $v$ is the HRRR wind. Table~\\ref{{tab:hrrr-cases}} lists the cases, and "
+                 f"{order} {min(rms):.1f} to {max(rms):.1f}~{units}. "
+                 f"Figure~\\ref{{fig:hrrr-cases}} shows the {plural(len(shown_cases), 'case')} "
+                 f"{phrases(shown_cases)}.")
     add(cases)
 
-    rows = "\n".join(
-        f"{s['date']} & {s['first_time']}--{s['last_time']} & {s['level']} "
-        f"& {s['rms']:.1f} & {s['max']:.1f} \\\\" for s in summaries)
+    # A region column when the cases differ in region, and a side column when they differ in side.
+    head = ["Date", "UTC"]
+    align = "lc"
+    if not one_region:
+        head = ["Case", "Center"] + (["Side (km)"] if not one_side else []) + head
+        align = "ll" + ("r" if not one_side else "") + "l" + "c"
+    if not one_level:
+        head.append("Level (mb)")
+        align += "c"
+    head += ["RMS", "Max"]
+    align += "rr"
+    rows = []
+    for i, s in enumerate(summaries):
+        cells = [first_of_date(summaries, i) if one_region else s["date"],
+                 f"{s['first_time']}--{s['last_time']}"]
+        if not one_region:
+            cells = [s["label"], degrees(s["center"], 2)] + ([f"{s['side_km']:g}"] if not one_side else []) + cells
+        if not one_level:
+            cells.append(f"{s['level']}")
+        cells += [f"{s['rms']:.1f}", f"{s['max']:.1f}"]
+        rows.append(" & ".join(cells) + " \\\\")
+    rows = "\n".join(rows)
+    level_note = f", all {at_level}" if one_level and n > 1 else (f", {at_level}" if one_level else "")
+    head = " & ".join(head)
     add(rf"""
 \begin{{table}}[!htbp]
-\caption{{The {case_s}, with the RMS and the maximum of the HRRR wind speed over the {word(n_images)} images, in {units}.}}
+\caption{{The {case_s}{level_note}, with the RMS and the maximum of the HRRR wind speed over the {word(n_images)} images, in {units}.}}
 \label{{tab:hrrr-cases}}
 \centering
 \footnotesize
-\begin{{tabular}}{{@{{}}lccrr@{{}}}}
+\begin{{tabular}}{{@{{}}{align}@{{}}}}
 \toprule
-Date & UTC & Level (mb) & RMS & Max \\
+{head} \\
 \midrule
 {rows}
 \bottomrule
@@ -539,7 +701,7 @@ Date & UTC & Level (mb) & RMS & Max \\
     add(rf"""\begin{{figure}}[!htbp]
   \centering
   {include("cases.pdf", W100)}
-  \caption{{{scalar_title} at the first, middle and last image (left three columns) and wind at the middle image (right column), for the {plural(len(shown), 'case')} of {join(shown)}{'' if len(shown) == 1 else ', one row per case'}. The length of an arrow is the square root of the wind speed, and the arrow above each wind panel gives the scale. Coordinates are in km from the lower-left corner of the region.}}
+  \caption{{{scalar_title} at the first, middle and last image (left three columns) and wind at the middle image (right column), for the {plural(len(shown_cases), 'case')} {phrases(shown_cases)}{'' if len(shown_cases) == 1 else ', one row per case'}. The length of an arrow is the square root of the wind speed, and the arrow to the right of each wind panel gives the scale. Coordinates are in km from the lower-left corner of {'the region' if one_region else 'each region'}.}}
   \label{{fig:hrrr-cases}}
 \end{{figure}}
 """)
@@ -599,28 +761,59 @@ Fitting & Adam, {FIT['max_steps']:,} steps; {step}; learning rates decay linearl
         fit += f", shorter than the {word(H)}-hour period: {scalar_short} carried by each particle changes within it."
     else:
         fit += f", comparable to the {word(H)}-hour period."
+    # Raised or not is judged from the values as printed, like the bold in the table.
+    with_l0 = [f"{s['nrmse']:.2f}" for s in summaries]
+    without_l0 = [f"{s['without_l0']['nrmse']:.2f}" for s in summaries]
+    raised = sum(float(b) > float(a) for a, b in zip(with_l0, without_l0))
+    equal = sum(a == b for a, b in zip(with_l0, without_l0))
+    removing = " Removing the temporal lengthscale ($l_0 \\to \\infty$)"
+    if n == 1 and equal:
+        fit += f"{removing} leaves the NRMSE at {with_l0[0]}, to the digits shown."
+    elif n == 1:
+        fit += (f"{removing} {'raises' if raised else 'lowers'} the NRMSE from {with_l0[0]} "
+                f"to {without_l0[0]}.")
+    else:
+        fit += f"{removing} raises the NRMSE {among(raised, n)}"
+        if equal:
+            fit += f" and leaves it the same, to the digits shown, {among(equal, n)}"
+        fit += f"; without it the NRMSE is {span([s['without_l0']['nrmse'] for s in summaries])}."
     lead = {1: "The", 2: "In both cases the"}.get(n, "In every case the")
     fit += (f" {lead} estimated lengthscale varies by a factor of {span(ratio, 1)} over the "
-            f"region. Figure~\\ref{{fig:hrrr-estimate}} shows the HRRR wind and the estimate on "
-            f"{lead_case['prose']} at {lead_case['middle_time']}.")
+            f"{'region' if one_region else 'its region'}. Figure~\\ref{{fig:hrrr-estimate}} shows the HRRR wind and the estimate for the case "
+            f"{lead_case['phrase']}, at {lead_case['middle_time']}.")
     add(fit)
 
     scalar_units = first["scalar_units"] or ""
-    rows = "\n".join(
-        f"{s['label']} & {physical(s['sigma'] ** 2)} & {s['time_lengthscale_hours']:.1f} & "
-        f"{s['lengthscale_km']:.0f} & {s['lengthscale_range_km'][0]:.0f}--"
-        f"{s['lengthscale_range_km'][1]:.0f} & {physical(s['noise_variance'])} & "
-        f"{s['rmse']:.2f} & {s['nrmse']:.2f} \\\\" for s in summaries)
+    rows = []
+    level_blank = "" if one_level else " &"
+    for i, (s, a, b) in enumerate(zip(summaries, with_l0, without_l0)):
+        w = s["without_l0"]
+        level = "" if one_level else f" & {s['level']}"
+        # The lower NRMSE of the two fits is bold, and neither when they print the same.
+        if float(a) < float(b):
+            a = f"\\textbf{{{a}}}"
+        elif float(b) < float(a):
+            b = f"\\textbf{{{b}}}"
+        rows.append(
+            f"{first_of_date(summaries, i)}{level} & {physical(s['sigma'] ** 2)} & {s['time_lengthscale_hours']:.1f} & "
+            f"{s['lengthscale_km']:.0f} & {s['lengthscale_range_km'][0]:.0f}--"
+            f"{s['lengthscale_range_km'][1]:.0f} & {physical(s['noise_variance'])} & "
+            f"{s['rmse']:.2f} & {a} \\\\\n"
+            f"{level_blank} & {physical(w['sigma'] ** 2)} & -- & "
+            f"{w['lengthscale_km']:.0f} & {w['lengthscale_range_km'][0]:.0f}--"
+            f"{w['lengthscale_range_km'][1]:.0f} & {physical(w['noise_variance'])} & "
+            f"{w['rmse']:.2f} & {b} \\\\")
+    rows = "\n\\addlinespace[3pt]\n".join(rows)
     add(rf"""
 \begin{{table}}[!htbp]
-\caption{{Estimated covariance parameters, RMSE and NRMSE. The variance $\hat\sigma^2$ and the noise variance $\hat\tau^2$ are in $(\text{{{scalar_units}}})^2$, $\hat l_0$ in hours, $\hat l_1$ and the range of $\hat\ell$ over the region in km, and the RMSE in {units}.}}
+\caption{{Estimated covariance parameters, RMSE and NRMSE. The second row of each case is the model fitted without the temporal lengthscale ($l_0 \to \infty$, so that the scalar carried by each particle does not change), with the wind estimated again. The variance $\hat\sigma^2$ and the noise variance $\hat\tau^2$ are in $(\text{{{scalar_units}}})^2$, $\hat l_0$ in hours, $\hat l_1$ and the range of $\hat\ell$ over {'the' if one_region else 'its'} region in km, and the RMSE in {units}. The lower NRMSE of each case is in bold.}}
 \label{{tab:hrrr-fit}}
 \centering
 \footnotesize
 \setlength{{\tabcolsep}}{{3.5pt}}
-\begin{{tabular}}{{@{{}}lccccccc@{{}}}}
+\begin{{tabular}}{{@{{}}l{'' if one_level else 'c'}ccccccc@{{}}}}
 \toprule
-Date & $\hat\sigma^2$ & $\hat l_0$ & $\hat l_1$ & $\hat\ell$ & $\hat\tau^2$ & RMSE & NRMSE \\
+{first_head}{level_column} & $\hat\sigma^2$ & $\hat l_0$ & $\hat l_1$ & $\hat\ell$ & $\hat\tau^2$ & RMSE & NRMSE \\
 \midrule
 {rows}
 \bottomrule
@@ -630,7 +823,7 @@ Date & $\hat\sigma^2$ & $\hat l_0$ & $\hat l_1$ & $\hat\ell$ & $\hat\tau^2$ & RM
 \begin{{figure}}[!htbp]
   \centering
   {include("estimate.pdf", W70)}
-  \caption{{HRRR wind (left) and estimated wind (right) on {lead_case['prose']} at {lead_case['middle_time']}. The length of an arrow is the square root of the wind speed.}}
+  \caption{{HRRR wind (left) and estimated wind (right) for the case {lead_case['phrase']}, at {lead_case['middle_time']}. The length of an arrow is the square root of the wind speed.}}
   \label{{fig:hrrr-estimate}}
 \end{{figure}}
 """)
@@ -693,26 +886,27 @@ TV-L1 & Each image matched to the previous one & At every location, from the sec
         tr_slow, tr_fast = slow["common_nrmse"]["tr"], fast["common_nrmse"]["tr"]
         change = "rises" if drift_fast > drift_slow else "falls"
         result += (f" The NRMSE of the drift model {change} from {drift_slow:.2f} in the slowest "
-                   f"case, on {slow['prose']}, to {drift_fast:.2f} in the fastest, on "
-                   f"{fast['prose']} (Figure~\\ref{{fig:hrrr-nrmse-rms}}), while that of the "
+                   f"case (the case {slow['phrase']}) to {drift_fast:.2f} in the fastest (the case {fast['phrase']}) "
+                   f"(Figure~\\ref{{fig:hrrr-nrmse-rms}}), while that of the "
                    f"transport model goes from {tr_slow:.2f} to {tr_fast:.2f}.")
     # An hour at the RMS speed, against the width of a drift window.
     far = [s for s in summaries if 3.6 * s["rms"] > width]
     if far and (n == 1 or change == "rises"):
-        moves = join(f"about {3.6 * s['rms']:.0f}km" + ("" if n == 1 else f" on {s['prose']}")
+        moves = join(f"about {3.6 * s['rms']:.0f}km" + ("" if n == 1 else f" in the case {s['phrase']}")
                      for s in far)
         result += (f" Between images the air moves {moves}, more than the {width:g}km width of "
                    f"a window, so features can leave the window that is meant to track them.")
     add(result)
 
     rows = []
-    for s in summaries:
+    for i, s in enumerate(summaries):
         best_key = min(s["common_nrmse"], key=s["common_nrmse"].get)
         cells = []
         for key, _ in METHODS:
             value = f"{s['common_nrmse'][key]:.2f}"
             cells.append(f"\\textbf{{{value}}}" if key == best_key else value)
-        rows.append(f"{s['label']} & " + " & ".join(cells) + " \\\\")
+        level = "" if one_level else f" & {s['level']}"
+        rows.append(f"{first_of_date(summaries, i)}{level} & " + " & ".join(cells) + " \\\\")
     rows = "\n".join(rows)
     add(rf"""
 \begin{{table}}[!htbp]
@@ -720,9 +914,9 @@ TV-L1 & Each image matched to the previous one & At every location, from the sec
 \label{{tab:hrrr-compare}}
 \centering
 \small
-\begin{{tabular}}{{@{{}}lccc@{{}}}}
+\begin{{tabular}}{{@{{}}l{'' if one_level else 'c'}ccc@{{}}}}
 \toprule
-Date & TV-L1 & Drift & Transport \\
+{first_head}{level_column} & TV-L1 & Drift & Transport \\
 \midrule
 {rows}
 \bottomrule
@@ -750,6 +944,11 @@ Date & TV-L1 & Drift & Transport \\
                        f"the most accurate of the three {among(best, n)}."))
     add(summary)
     section = "\n".join(text) + "\n"
+    if FAKE_FITS:
+        warning = ("{\\color{red}\\bfseries Made-up fits (FAKE\\_FITS = True): the transport "
+                   "and drift estimates and the fitted parameters are not real. Not for the "
+                   "paper.}\n\n")
+        section = section.replace("\\label{sec:simulation}\n", "\\label{sec:simulation}\n" + warning, 1)
     if RED:
         # Floats are set apart from the text around them, so each needs its own color.
         for kind in ("table", "figure"):
@@ -762,14 +961,11 @@ Date & TV-L1 & Drift & Transport \\
 def write(summaries, fields=None):
     """Write section.tex and the figures that combine cases: Figure 1 from `fields`, the
     (scalar, wind) of each case shown, and the comparison figure from the summaries."""
-    wrong = [i for i in FIGURE_CASES if not 0 <= i < len(summaries)]
-    if wrong or not FIGURE_CASES:
-        raise ValueError(f"FIGURE_CASES must hold positions 0 to {len(summaries) - 1} in CHOSEN.")
     OUT.mkdir(parents=True, exist_ok=True)
     label_cases(summaries)
     if fields is not None:
         figure_cases([fields[i] for i in FIGURE_CASES],
-                     [f"{summaries[i]['label']}, {summaries[i]['level']} mb" for i in FIGURE_CASES])
+                     [summaries[i]["tag"] for i in FIGURE_CASES])
     if len(summaries) > 1:
         figure_nrmse_against_rms(summaries)
     (OUT / "section.tex").write_text(render(summaries))
@@ -777,9 +973,15 @@ def write(summaries, fields=None):
 
 
 if __name__ == "__main__":
+    if FAKE_FITS:
+        print("FAKE_FITS is on: the transport and drift estimates are made up.", flush=True)
+    # Checked before any case is fit, so a wrong position does not cost a whole run.
+    wrong = [i for i in FIGURE_CASES if not 0 <= i < len(CASES)]
+    if wrong or not FIGURE_CASES:
+        raise ValueError(f"FIGURE_CASES must hold positions 0 to {len(CASES) - 1} in CASES.")
     summaries, fields = [], {}
-    for position, (date, level) in enumerate(CHOSEN):
-        summary, shown = run_case(date, level, shown=position in FIGURE_CASES)
+    for position, case in enumerate(CASES):
+        summary, shown = run_case(case, shown=position in FIGURE_CASES)
         summaries.append(summary)
         if shown is not None:
             fields[position] = shown
