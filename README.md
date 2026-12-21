@@ -26,7 +26,7 @@ All code is in `src/transport`.
 | `fit.py` | `fit_scalar`, which fits the GP and its flow to a scalar. |
 | `drift.py`, `optical_flow.py` | The baselines: one constant velocity per small window, and TV-L1 optical flow. |
 | `hrrr.py`, `goes.py` | Loaders that download data and return samples. |
-| `plot.py` | `samples` (panels at chosen times) and `video` (an animation). |
+| `plot.py` | `samples` (panels at chosen times), `video` (an animation) and `errors` (the errors of wind estimates by time and by place). |
 | `units.py` | `KM`, `HOUR` and unit labels. |
 
 ## Units
