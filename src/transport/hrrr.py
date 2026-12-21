@@ -84,7 +84,7 @@ def load(date, hours, level, center, side, factor=1, variable="dewpoint"):
     T = torch.arange(hours + 1, dtype=torch.float32) * HOUR
     x = _tensor(ds.x.values)
     y = _tensor(ds.y.values)
-    # Times count from `date`, which the points remember for their labels.
+    # Times count from `date`, which the points remember.
     points = Points.from_grid(
         T,
         x,

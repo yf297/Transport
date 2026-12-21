@@ -138,10 +138,8 @@ def _report_gp(gp, scalar):
     squared_units = None
     if scalar.units is not None:
         squared_units = f"({scalar.units})^2"
-    total_variance = gp.variance + gp.noise_variance
-    noise_percent = 100 * gp.noise_variance / total_variance
     print(f"  Variance: {_quantity(gp.variance, squared_units)}")
-    print(f"  Noise: {noise_percent:.3g}% of the total variance")
+    print(f"  Noise variance: {_quantity(gp.noise_variance, squared_units)}")
     low, high = gp.amplitude_range
     print(f"  Amplitude: from {low:.3g} to {high:.3g}")
     low, high = gp.lengthscale_range

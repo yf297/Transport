@@ -1,7 +1,5 @@
 """Sample locations and the values recorded there, always in the data's own units."""
 
-import datetime
-
 import torch
 
 from .units import HOUR
@@ -121,11 +119,7 @@ class Points:
         return self.replace(TXY.flatten(0, 2), grid)
 
     def time_label(self, time):
-        """Return the text for `time`: UTC, hours, or the bare number for synthetic data."""
-        if self.origin is not None:
-            # Rounding absorbs the float32 error in the seconds.
-            moment = self.origin + datetime.timedelta(seconds=round(time))
-            return moment.strftime("%Y-%m-%d %H:%M UTC")
+        """Return the text for `time`: hours since time zero, or the bare number."""
         if self.time_units == "s":
             return f"hour {round(time / HOUR, 2):g}"
         return f"t = {time:g}"

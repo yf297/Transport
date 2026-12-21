@@ -239,8 +239,8 @@ def _draw_scalar(ax, scalar, time):
         x,
         y,
         image,
-        # Each value fills the cell around its own grid point.
-        shading="nearest",
+        # Colors blend between the grid points, so a coarse grid does not look blocky.
+        shading="gouraud",
         cmap=_SCALAR_CMAP,
         norm=_scalar_norm(scalar),
         rasterized=True,
