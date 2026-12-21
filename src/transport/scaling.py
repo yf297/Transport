@@ -7,7 +7,8 @@ class Scaling:
     """Convert to model units, with the scale fixed by one set of points.
 
     Time maps to [0, 1] and the longer horizontal side maps to [-1, 1]. One model unit is
-    `time_scale`, `length_scale` and `speed_scale` in the units of the points.
+    `time_scale`, `length_scale` and `speed_scale` in the units of the points. The region
+    of the points is `sides` (x, y) wide in model units, with its middle at the origin.
     """
 
     def __init__(self, points):
@@ -21,6 +22,7 @@ class Scaling:
         self.time_scale = span[0].item()
         # x and y share one factor, so directions are kept.
         self.length_scale = span[1:].max().item() / 2
+        self.sides = span[1:] / self.length_scale
         self.speed_scale = self.length_scale / self.time_scale
 
     def to_model(self, points):
