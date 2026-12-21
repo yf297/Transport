@@ -22,22 +22,22 @@ _STYLE = {
     "xtick.labelsize": 6.5,
     "ytick.labelsize": 6.5,
 }
-# Every panel draws over the same dark map.
+# Every panel draws over the same slate map.
 _MAP = {
-    "sea": "#2b4a75",
-    "land": "#14213d",
-    "border": "#5d7099",
+    "sea": "#3f5172",
+    "land": "#2f3b52",
+    "border": "#7486a8",
     "coast_width": 0.55,
     "state_width": 0.35,
 }
-# Velocity panels draw light arrows.
-_ARROW_COLOR = "#f2f8ff"
+# Velocity panels draw bright cyan arrows.
+_ARROW_COLOR = "#22d3ee"
 # The width of an arrow's shaft, as a fraction of the panel's width.
 _ARROW_WIDTH = 0.0051
 # The reference arrow sits on the white page, so it is drawn dark.
 _KEY_COLOR = "#14213d"
 # About this many arrows fit across the longer side of a panel.
-_ARROWS_ACROSS = 13
+_ARROWS_ACROSS = 11
 # Streamlines start on an even grid of seeds, this many per side and this far in from the
 # edges of the panel, as a fraction of its width.
 _SEEDS_PER_SIDE = 9
