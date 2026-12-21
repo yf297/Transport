@@ -5,7 +5,7 @@ from .drift import Drift
 from .fit import fit_scalar
 from .gp import TransportGP
 from .motion import Flow, Velocity
-from .neural import NeuralFlow, NeuralWarp
+from .neural import NeuralFlow, NeuralVelocity
 from .optical_flow import OpticalFlow
 from .samples import Points, ScalarSample, VelocitySample
 from .scaling import Scaling

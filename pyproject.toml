@@ -17,6 +17,7 @@ dependencies = [
     "scikit-image",
     "scipy",
     "torch",
+    "torchdiffeq",
     "xarray",
 ]
 
