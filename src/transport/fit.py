@@ -140,8 +140,6 @@ def _report_gp(gp, scalar):
         squared_units = f"({scalar.units})^2"
     print(f"  Variance: {_quantity(gp.variance, squared_units)}")
     print(f"  Noise variance: {_quantity(gp.noise_variance, squared_units)}")
-    low, high = gp.amplitude_range
-    print(f"  Amplitude: from {low:.3g} to {high:.3g}")
     low, high = gp.lengthscale_range
     length_units = scalar.points.length_units
     if length_units == "m":

@@ -1,4 +1,4 @@
-"""Tests of the covariance of `TransportGP`, with its amplitude and lengthscale factors."""
+"""Tests of the covariance of `TransportGP`, with its lengthscale factor."""
 
 import unittest
 from unittest import mock
@@ -23,7 +23,7 @@ def small_scalar():
 
 
 def small_gp(scalar, per_side, smoothness=1.5):
-    """Return a small GP whose two factors have `per_side` x `per_side` centers each."""
+    """Return a small GP whose lengthscale factor has `per_side` x `per_side` centers."""
     torch.manual_seed(0)
     flow = transport.NeuralFlow(transport.Scaling(scalar.points), hidden=8, depth=2, n_blocks=2)
     return transport.TransportGP(
@@ -34,7 +34,6 @@ def small_gp(scalar, per_side, smoothness=1.5):
         lengthscale=3.0,
         time_lengthscale=3.0,
         noise_variance=0.1,
-        amplitude_per_side=per_side,
         lengthscale_per_side=per_side,
     )
 
@@ -94,8 +93,8 @@ class CovarianceTest(unittest.TestCase):
         self.TXY = transport.Scaling(self.scalar.points).to_model(self.scalar.points)
         self.Z = self.scalar.values
 
-    def test_constant_factors(self):
-        """With factors of 1 the covariance is that of GPyTorch's Matérn."""
+    def test_constant_factor(self):
+        """With a factor of 1 the covariance is that of GPyTorch's Matérn."""
         # Double precision, because GPyTorch loses digits at short distances.
         TXY = self.TXY.double()
         for smoothness in (0.5, 1.5, 2.5):
@@ -113,38 +112,34 @@ class CovarianceTest(unittest.TestCase):
                         covariance = gp.forward(TXY).covariance_matrix
                     self.assertLess((covariance - expected).abs().max().item(), 1e-5)
 
-    def test_varying_factors(self):
-        """With random factors the covariance is symmetric and positive definite."""
+    def test_varying_factor(self):
+        """With a random factor the covariance is symmetric and positive definite."""
         gp = small_gp(self.scalar, 3)
         gp.covar_module.outputscale = 1.7
-        amplitude = gp.covar_module.amplitude
         with torch.no_grad():
-            amplitude.coef.normal_()
             gp.covar_module.lengthscale_factor.coef.normal_()
             covariance = gp.forward(self.TXY).covariance_matrix
-            s = amplitude(gp.flow.evaluate(self.TXY)[:, 1:])
             noise = gp.likelihood.noise * torch.eye(len(self.Z))
             factor = torch.linalg.cholesky(covariance + noise)
         self.assertTrue(torch.allclose(covariance, covariance.T, atol=1e-6))
-        self.assertTrue(torch.allclose(covariance.diagonal(), 1.7 * s.square(), rtol=1e-4))
+        # The variance is the same everywhere, whatever the lengthscale.
+        self.assertTrue(torch.allclose(covariance.diagonal(), torch.tensor(1.7), rtol=1e-4))
         self.assertTrue(factor.isfinite().all())
 
     def test_gradients_on_a_center(self):
         """All gradients are finite when points at time zero lie exactly on centers."""
         gp = small_gp(self.scalar, 3)
         rows = torch.arange(9) * 10
-        factors = (gp.covar_module.amplitude, gp.covar_module.lengthscale_factor)
-        for factor in factors:
-            factor.centers.copy_(self.TXY[rows, 1:])
+        factor = gp.covar_module.lengthscale_factor
+        factor.centers.copy_(self.TXY[rows, 1:])
         with torch.no_grad():
             A = gp.flow.evaluate(self.TXY)[:, 1:]
-        self.assertTrue(torch.equal(A[rows], factors[0].centers))
+        self.assertTrue(torch.equal(A[rows], factor.centers))
 
         gp.loss(self.TXY, self.Z).backward()
         for name, parameter in gp.named_parameters():
             self.assertTrue(parameter.grad.isfinite().all(), name)
-        for factor in factors:
-            self.assertGreater(factor.coef.grad.abs().max().item(), 0)
+        self.assertGreater(factor.coef.grad.abs().max().item(), 0)
 
     def test_singular_without_noise(self):
         """The loss is finite when only the noise makes the covariance invertible."""
@@ -155,7 +150,7 @@ class CovarianceTest(unittest.TestCase):
         self.assertTrue(gp.loss(TXY, Z).isfinite().item())
 
     def test_optimizer_groups(self):
-        """The fit trains both factors in the covariance group, and every parameter once."""
+        """The fit trains the factor in the covariance group, and every parameter once."""
         gp = small_gp(self.scalar, 3)
         optimizers = []
         adam = torch.optim.Adam
@@ -170,18 +165,16 @@ class CovarianceTest(unittest.TestCase):
         for group in optimizers[0].param_groups:
             for parameter in group["params"]:
                 names[id(parameter)] = group["name"]
-        for factor in (gp.covar_module.amplitude, gp.covar_module.lengthscale_factor):
-            self.assertEqual(names[id(factor.coef)], "covariance")
-            self.assertGreater(factor.coef.abs().max().item(), 0)
+        factor = gp.covar_module.lengthscale_factor
+        self.assertEqual(names[id(factor.coef)], "covariance")
+        self.assertGreater(factor.coef.abs().max().item(), 0)
         self.assertEqual(len(names), len(list(gp.parameters())))
 
     def test_samples(self):
-        """The samples and ranges are in the units of the points."""
+        """The lengthscale sample and range are in the units of the points."""
         gp = small_gp(self.scalar, 1)
         lengthscale = gp.lengthscale_sample(self.scalar.points).values
-        amplitude = gp.amplitude_sample(self.scalar.points).values
         self.assertTrue(torch.allclose(lengthscale, torch.tensor(3.0)))
-        self.assertTrue(torch.allclose(amplitude, torch.tensor(1.0)))
         for value in gp.lengthscale_range:
             self.assertAlmostEqual(value, 3.0, places=4)
 

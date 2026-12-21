@@ -20,11 +20,10 @@ class TransportGP(gpytorch.models.ExactGP):
     of two points is a Matérn of their distance in (t, a), with one lengthscale for time and
     one for space.
 
-    The size of the variations and the lengthscale of space change from place to place.
-    Each is multiplied by its own `SpatialFactor` of a, the amplitude and the lengthscale
-    factor. The first has `amplitude_per_side` x `amplitude_per_side` centers over the
-    region of the scaling, and the second `lengthscale_per_side` x `lengthscale_per_side`.
-    With 1 per side, a factor is 1 everywhere.
+    The lengthscale of space changes from place to place. It is multiplied by a
+    `SpatialFactor` of a, the lengthscale factor, which has `lengthscale_per_side` x
+    `lengthscale_per_side` centers over the region of the scaling. With 1 per side, the
+    factor is 1 everywhere.
 
     The other arguments are in the units of the data. `smoothness` is 0.5, 1.5 or 2.5, and
     it and `mean` stay fixed. The others are starting values that the fit trains, and the
@@ -41,7 +40,6 @@ class TransportGP(gpytorch.models.ExactGP):
         lengthscale,
         time_lengthscale,
         noise_variance,
-        amplitude_per_side=4,
         lengthscale_per_side=4,
     ):
         likelihood = gpytorch.likelihoods.GaussianLikelihood()
@@ -69,20 +67,14 @@ class TransportGP(gpytorch.models.ExactGP):
         self.matern.lengthscale = torch.tensor([time_start, position_start])
         self.covar_module = gpytorch.kernels.ScaleKernel(self.matern)
         self.covar_module.outputscale = 1.0
-        # Stored here, their parameters belong to the covariance, and the fit trains them so.
-        self.covar_module.amplitude = SpatialFactor(flow.scaling, amplitude_per_side)
+        # Stored here, its parameters belong to the covariance, and the fit trains them so.
         self.covar_module.lengthscale_factor = SpatialFactor(flow.scaling, lengthscale_per_side)
         self.likelihood.noise = noise_variance / variance
 
     @property
     def variance(self):
-        """The variance of the scalar where the amplitude is 1, in squared units."""
+        """The variance of the scalar, in squared units."""
         return self.covar_module.outputscale.item() * self.spread**2
-
-    @property
-    def amplitude_range(self):
-        """The smallest and largest amplitude at its centers."""
-        return self.covar_module.amplitude.range()
 
     @property
     def lengthscale_range(self):
@@ -115,15 +107,6 @@ class TransportGP(gpytorch.models.ExactGP):
             return ScalarSample(points, values / KM, "km")
         return ScalarSample(points, values, points.length_units)
 
-    def amplitude_sample(self, points):
-        """Return the amplitude at `points` as a scalar sample, which has no units."""
-        device = self.likelihood.noise.device
-        TXY = self.flow.scaling.to_model(points).to(device)
-        with torch.no_grad():
-            A = self.flow.evaluate(TXY)[:, 1:]
-            values = self.covar_module.amplitude(A).cpu()
-        return ScalarSample(points, values, None)
-
     def standardize(self, values):
         """Return scalar `values (N,)` in model units."""
         return (values - self.mean) / self.spread
@@ -140,11 +123,10 @@ class TransportGP(gpytorch.models.ExactGP):
     def _covariance(self, lagrangian):
         """Return the covariance `(N, N)` of the points at `lagrangian (N, 3)`, without noise.
 
-        The lengthscales vary as in Paciorek and Schervish (2006).
+        The lengthscale of space varies as in Paciorek and Schervish (2006).
         """
         T = lagrangian[:, 0] / self.matern.lengthscale[0, 0]
         A = lagrangian[:, 1:]
-        amplitude = self.covar_module.amplitude(A)
         lengthscale = self.matern.lengthscale[0, 1] * self.covar_module.lengthscale_factor(A)
         # A pair of points uses the mean of its two squared lengthscales.
         pair = (lengthscale[:, None].square() + lengthscale[None, :].square()) / 2
@@ -155,8 +137,7 @@ class TransportGP(gpytorch.models.ExactGP):
         distance = squared.clamp_min(1e-12).sqrt()
         # This is 1 when the two lengthscales agree and smaller when they differ.
         agreement = lengthscale[:, None] * lengthscale[None, :] / pair
-        variance = self.covar_module.outputscale * amplitude[:, None] * amplitude[None, :]
-        return variance * agreement * _matern(distance, self.matern.nu)
+        return self.covar_module.outputscale * agreement * _matern(distance, self.matern.nu)
 
     def loss(self, TXY, Z):
         """Return the negative log likelihood per point of `Z` at `TXY`, in model units."""
