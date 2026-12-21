@@ -39,26 +39,29 @@ _FRAME_MILLISECONDS = 700
 matplotlib.rcParams["animation.html"] = "jshtml"
 
 
-def samples(*shown, times=(0, -1), titles=None, extent=None):
-    """Plot samples at the chosen times, one row per sample and one column per time.
+def samples(*shown, times=(0, -1), titles=None, extent=None, across="times"):
+    """Plot samples at the chosen times, one panel for each sample and time.
 
-    A scalar must be on a regular grid and is an image. Velocities are arrows whose
-    length is the square root of the speed. `times` is one frame number of the first
-    sample or several, where 0 is the first time and -1 the last, and every sample must
-    have those times. `extent` fixes the region (left, right, bottom, top), which
+    `across` says what goes from left to right, "times" or "samples", and the other goes
+    from top to bottom. A scalar must be on a regular grid and is an image. Velocities are
+    arrows whose length is the square root of the speed. `times` is one frame number of the
+    first sample or several, where 0 is the first time and -1 the last, and every sample
+    must have those times. `extent` fixes the region (left, right, bottom, top), which
     otherwise covers every sample.
     """
+    if across not in ("times", "samples"):
+        raise ValueError(f'`across` must be "times" or "samples", not {across!r}.')
     if extent is None:
         extent = _extent(shown)
     if isinstance(times, int):
         times = (times,)
     chosen = shown[0].points.T.unique()[list(times)].tolist()
-    # A time chosen twice gets one column.
+    # A time chosen twice is drawn once.
     chosen = list(dict.fromkeys(chosen))
     high_speed = _high_speed(shown)
-    fig, axes = _panels(shown, len(chosen), extent, high_speed)
-    for column, time in enumerate(chosen):
-        _draw_column(axes[:, column], shown, time, titles, extent, high_speed)
+    fig, axes = _panels(shown, len(chosen), extent, high_speed, across)
+    for index, time in enumerate(chosen):
+        _draw_time(axes[:, index], shown, time, titles, extent, high_speed)
     plt.close(fig)
     return fig
 
@@ -72,25 +75,35 @@ def video(*shown, titles=None, extent=None):
     if extent is None:
         extent = _extent(shown)
     high_speed = _high_speed(shown)
-    fig, axes = _panels(shown, 1, extent, high_speed)
+    fig, axes = _panels(shown, 1, extent, high_speed, across="times")
     frames = []
     for time in shown[0].points.T.unique().tolist():
-        frames.append(_draw_column(axes[:, 0], shown, time, titles, extent, high_speed))
+        frames.append(_draw_time(axes[:, 0], shown, time, titles, extent, high_speed))
     animation = matplotlib.animation.ArtistAnimation(fig, frames, interval=_FRAME_MILLISECONDS)
     plt.close(fig)
     return animation
 
 
-def _panels(shown, columns, extent, high_speed):
-    """Return a figure of empty maps, one row per sample, with color bars and arrow keys."""
+def _panels(shown, n_times, extent, high_speed, across):
+    """Return a figure of empty maps, with color bars and arrow keys, and its axes.
+
+    The axes are `(len(shown), n_times)`, whichever of the two goes across the figure.
+    """
+    rows = len(shown)
+    columns = n_times
+    if across == "samples":
+        rows = n_times
+        columns = len(shown)
     fig, axes = plt.subplots(
-        len(shown),
+        rows,
         columns,
-        figsize=(6.4 * columns, 4.8 * len(shown)),
+        figsize=(6.4 * columns, 4.8 * rows),
         squeeze=False,
         subplot_kw={"projection": shown[0].points.proj},
     )
-    # Rows without a color bar leave its space empty when other rows have one.
+    if across == "samples":
+        axes = axes.T
+    # Samples without a color bar leave its space empty when others have one.
     has_colorbar = False
     for sample in shown:
         if not isinstance(sample, VelocitySample):
@@ -115,8 +128,8 @@ def _panels(shown, columns, extent, high_speed):
     return fig, axes
 
 
-def _draw_column(axes, shown, time, titles, extent, high_speed):
-    """Draw every sample at `time` down a column of axes and return what was drawn."""
+def _draw_time(axes, shown, time, titles, extent, high_speed):
+    """Draw every sample at `time`, each on its own one of `axes`, and return what was drawn."""
     drawn = []
     for row, sample in enumerate(shown):
         ax = axes[row]
