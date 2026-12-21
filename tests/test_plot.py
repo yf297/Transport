@@ -5,6 +5,7 @@ import math
 import unittest
 
 import matplotlib
+import matplotlib.quiver
 import torch
 
 import transport
@@ -22,6 +23,16 @@ def grid_points(origin=None):
         time_units="s",
         origin=origin,
     )
+
+
+def scale_keys(fig):
+    """Return the scale arrows of a figure."""
+    keys = []
+    for ax in fig.axes:
+        for child in ax.get_children():
+            if isinstance(child, matplotlib.quiver.QuiverKey):
+                keys.append(child)
+    return keys
 
 
 def random_velocity(points, seed):
@@ -87,14 +98,45 @@ class SamplesTest(unittest.TestCase):
         scattered = Points(self.points.TXY, time_units="s")
         loose = transport.VelocitySample(scattered, self.velocity.values, "m/s")
         fig = transport.plot.samples(self.velocity, loose, times=0, streamlines=True)
-        gridded_ax, loose_ax, colorbar_ax = fig.axes
+        # The last axes are the hidden room for the scale arrow of the arrow panel.
+        gridded_ax, loose_ax, colorbar_ax, slot_ax = fig.axes
         self.assertGreater(len(gridded_ax.patches), 0)
         self.assertEqual(len(loose_ax.patches), 0)
         self.assertEqual(colorbar_ax.get_ylabel(), "m/s")
+        self.assertFalse(slot_ax.get_visible())
 
         fig = transport.plot.samples(self.velocity, times=0)
-        self.assertEqual(len(fig.axes), 1)
+        self.assertEqual(len(fig.axes), 2)
         self.assertEqual(len(fig.axes[0].patches), 0)
+
+        fig = transport.plot.samples(self.velocity, times=0, streamlines=True)
+        self.assertEqual(len(scale_keys(fig)), 0)
+
+    def test_scale_arrow(self):
+        """Arrow panels share one upward scale arrow, in the room to their right."""
+        for times in (0, (0, -1)):
+            with self.subTest(times=times):
+                fig = transport.plot.samples(self.first, self.velocity, times=times)
+                keys = scale_keys(fig)
+                self.assertEqual(len(keys), 1)
+                key = keys[0]
+                self.assertEqual(key.angle, 90)
+                self.assertEqual(key.labelpos, "S")
+                self.assertTrue(key.text.get_text().endswith(" m/s"))
+                # The figure is drawn again here, outside the style of the plot.
+                fig.canvas.draw()
+                renderer = fig.canvas.get_renderer()
+                slot = fig.axes[-1].get_position()
+                self.assertFalse(fig.axes[-1].get_visible())
+                self.assertGreater(key.X, slot.x0)
+                self.assertLess(key.X, slot.x1)
+                self.assertAlmostEqual(key.Y, slot.y0 + slot.height / 2, places=2)
+                # The label stays clear of the arrow panels and on the page.
+                label = key.text.get_window_extent(renderer)
+                for ax in fig.axes:
+                    if ax.get_visible() and ax.get_xlabel() == "x":
+                        self.assertGreater(label.x0, ax.get_window_extent(renderer).x1)
+                self.assertLess(label.x1, fig.bbox.x1)
 
     def test_video_frames(self):
         """Every frame of a video holds its own lines and arrowheads, and no others."""
