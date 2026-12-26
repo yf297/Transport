@@ -66,7 +66,7 @@ def fit_transport(scalar, wind):
         lengthscale_per_side=settings.MODEL["lengthscale_per_side"],
     )
     transport.fit_scalar(gp, scalar, reference=wind, device=settings.DEVICE, **settings.FIT)
-    estimate = flow.velocity.sample(wind.points, device=settings.DEVICE)
+    estimate = flow.velocity_sample(wind.points, device=settings.DEVICE)
 
     first_block = flow.blocks[0]
     linear_layers = [layer for layer in first_block if isinstance(layer, torch.nn.Linear)]

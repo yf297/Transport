@@ -1,40 +1,35 @@
-"""Neural networks for a velocity and for a flow."""
+"""The flow, a neural network that is invertible in position, and its velocity.
+
+Tensors are in model units here. Only `velocity_sample` takes and returns the units of the
+points.
+"""
 
 import torch
 from torch import nn
 
-from .motion import Flow, Velocity
+from .samples import VelocitySample
 
 
-class NeuralVelocity(Velocity):
-    """A velocity given by a tanh network with `depth` hidden layers of width `hidden`.
-
-    Its flow, `velocity.flow`, follows each parcel back in time with an ODE solver.
-    """
-
-    def __init__(self, scaling, hidden=48, depth=4):
-        super().__init__(scaling)
-        self.network = _tanh_network(3, hidden, depth)
-
-    def evaluate(self, TXY):
-        """Return the velocity `UV (N, 2)` at `TXY (N, 3)`."""
-        return self.network(TXY)
-
-
-class NeuralFlow(Flow):
+class NeuralFlow(nn.Module):
     """A flow made of `n_blocks` residual blocks, each invertible in position.
+
+    The flow gives the Lagrangian coordinates of every time and position: it leaves the
+    time as it is and returns the position at time zero, the first time of the scaling.
 
     Each block moves the positions x to x + T f(T, x), where f is its own tanh network
     with `depth` hidden layers of width `hidden`. A block is the identity at time zero,
     and it is invertible while T times the Lipschitz constant of f in x stays below 1.
     Model time is at most 1 on the data, so the last layer of every f is shrunk until
     that constant is at most `limit`.
+
+    The velocity is not a second network: `velocity` differentiates the flow.
     """
 
     def __init__(self, scaling, hidden=48, depth=4, n_blocks=5, limit=0.95):
-        super().__init__(scaling)
+        super().__init__()
+        self.scaling = scaling
         self.limit = limit
-        self.blocks = _residual_blocks(3, hidden, depth, n_blocks)
+        self.blocks = _residual_blocks(hidden, depth, n_blocks)
         with torch.no_grad():
             for network in self.blocks:
                 # The features start nearly steady in time.
@@ -58,32 +53,79 @@ class NeuralFlow(Flow):
             XY = block_TXY[:, 1:] + block_TXY[:, :1] * step
         return torch.cat((T, XY), dim=-1)
 
+    def velocity(self, TXY):
+        """Return the velocity `UV (N, 2)` at `TXY (N, 3)`, by differentiating the flow.
 
-def _tanh_network(n_inputs, hidden, depth):
-    """Return a network from `n_inputs` to two outputs, with `depth` tanh layers `hidden` wide."""
-    layers = []
-    width = n_inputs
-    for layer in range(depth):
-        layers.append(nn.Linear(width, hidden))
-        layers.append(nn.Tanh())
-        width = hidden
-    layers.append(nn.Linear(width, 2))
-    return nn.Sequential(*layers)
+        A parcel keeps its Lagrangian position (a, b), so a_t + u a_x + v a_y = 0 and
+        b_t + u b_x + v b_y = 0. The velocity (u, v) solves these two equations.
+        """
+        # The derivatives keep their own graph only when the parameters are being trained.
+        training = torch.is_grad_enabled()
+        with torch.enable_grad():
+            TXY = TXY.detach().requires_grad_(True)
+            lagrangian = self.evaluate(TXY)
+            # Rows do not affect one another, so the gradient of a sum over rows holds
+            # the gradient of every row, in the order (t, x, y).
+            grad_a = torch.autograd.grad(
+                lagrangian[:, 1].sum(),
+                TXY,
+                retain_graph=True,
+                create_graph=training,
+            )[0]
+            grad_b = torch.autograd.grad(
+                lagrangian[:, 2].sum(),
+                TXY,
+                create_graph=training,
+            )[0]
+        a_t = grad_a[:, 0]
+        a_x = grad_a[:, 1]
+        a_y = grad_a[:, 2]
+        b_t = grad_b[:, 0]
+        b_x = grad_b[:, 1]
+        b_y = grad_b[:, 2]
+        # Cramer's rule for the two equations.
+        determinant = a_x * b_y - a_y * b_x
+        u = (a_y * b_t - b_y * a_t) / determinant
+        v = (b_x * a_t - a_x * b_t) / determinant
+        return torch.stack((u, v), dim=-1)
+
+    def velocity_sample(self, points, device="cpu"):
+        """Return the velocity at `points` as a sample in their units, computed on `device`."""
+        # The fit calls this while the parameters are on its device, so the parameters
+        # go back to wherever they are now.
+        home = "cpu"
+        for parameter in self.parameters():
+            home = parameter.device
+        TXY = self.scaling.to_model(points).to(device)
+        self.to(device)
+        try:
+            with torch.no_grad():
+                UV = self.velocity(TXY)
+        finally:
+            self.to(home)
+        UV = self.scaling.speed_scale * UV.cpu()
+        return VelocitySample(points, UV, points.velocity_units)
 
 
-def _residual_blocks(n_inputs, hidden, depth, n_blocks):
+def _residual_blocks(hidden, depth, n_blocks):
     """Return the networks of `n_blocks` residual blocks, each starting near a zero step.
 
-    Each network goes from `n_inputs` inputs to a step in (x, y), through `depth` tanh
-    layers of width `hidden`.
+    Each network goes from (t, x, y) to a step in (x, y), through `depth` tanh layers of
+    width `hidden`.
     """
     networks = []
     for block in range(n_blocks):
-        network = _tanh_network(n_inputs, hidden, depth)
-        last = network[-1]
+        layers = []
+        width = 3
+        for layer in range(depth):
+            layers.append(nn.Linear(width, hidden))
+            layers.append(nn.Tanh())
+            width = hidden
+        last = nn.Linear(width, 2)
         nn.init.normal_(last.weight, std=1e-3)
         nn.init.zeros_(last.bias)
-        networks.append(network)
+        layers.append(last)
+        networks.append(nn.Sequential(*layers))
     return nn.ModuleList(networks)
 
 

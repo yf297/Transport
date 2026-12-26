@@ -50,8 +50,7 @@ The package is in `src/transport`.
 | --- | --- |
 | `samples.py` | `Points` (rows of t, x, y) and the values measured there: `ScalarSample`, `VelocitySample`. |
 | `scaling.py` | `Scaling`, the conversion from the data's units to the model's units. |
-| `motion.py` | `Velocity` and `Flow`. Either one gives the other: `velocity.flow` integrates an ODE, `flow.velocity` differentiates. |
-| `neural.py` | The networks: `NeuralFlow` (invertible residual blocks) and `NeuralVelocity` (a plain network, whose flow comes from the ODE). |
+| `neural.py` | `NeuralFlow`: the flow, a network of invertible residual blocks, and its velocity, by differentiating it. |
 | `gp.py` | `TransportGP`, the Gaussian process over the flow's output, whose lengthscale changes from place to place. |
 | `fit.py` | `fit_scalar`, which fits the GP and its flow to a scalar. |
 | `drift.py`, `optical_flow.py` | The baselines: one constant velocity per small window, and TV-L1 optical flow. |

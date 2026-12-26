@@ -75,7 +75,7 @@ def fit_scalar(
                     _report_rates(optimizer)
                     _report_gp(gp, scalar)
                     if reference is not None:
-                        _report_error(gp.flow.velocity, reference, device)
+                        _report_error(gp.flow, reference, device)
                     print(flush=True)
     finally:
         # Return the model to the CPU even when training is interrupted.
@@ -133,9 +133,9 @@ def _report_gp(gp, scalar):
     print(f"  Lengthscale in time: {time}")
 
 
-def _report_error(velocity, reference, device):
+def _report_error(flow, reference, device):
     """Print the RMS of the reference and the vector RMSE, overall and at each time."""
-    estimate = velocity.sample(reference.points, device=device)
+    estimate = flow.velocity_sample(reference.points, device=device)
     speed = reference.speed()
     error = (reference - estimate).speed()
     print(f"  Vector RMSE: {_quantity(error.rms(), reference.units)}")
