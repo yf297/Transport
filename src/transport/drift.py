@@ -14,7 +14,9 @@ class Drift:
     """Turn a scalar sample into a velocity sample, one constant velocity per window.
 
     Within a window the scalar is a pattern W carried at one velocity u,
-    Z(t, x) = W(t, x - t u), where W has a Matérn covariance in time and position.
+    Z(t, x) = W(t, x - t u), where W has a Matérn covariance in time and position. The
+    covariance has one lengthscale of time and one lengthscale matrix of space, which is
+    the same all over the window.
     A window is a square of grid points at 3 consecutive times, centered on a grid point.
     In each one the scalar is standardized to mean 0 and standard deviation 1. Every
     window gets its own covariance parameters and its own u by maximum likelihood, and u
@@ -165,8 +167,11 @@ class DriftGP(gpytorch.models.ExactGP):
     """One exact GP per window, with a Matérn covariance on (t, x - t u).
 
     `velocity (n_windows, 1, 2)` holds each window's own constant velocity u, in model
-    units. Each window also has its own variance, its own noise variance and one
-    lengthscale for each of time, x and y. `lengthscale` is their three starting values.
+    units. Each window also has its own variance, its own noise variance, a lengthscale of
+    time and a lengthscale matrix of space, T T^T, which is the same all over the window.
+    T is lower triangular, with the lengthscales of x and y on its diagonal and
+    `shear (n_windows, 1, 1)` times the lengthscale of x below it. `lengthscale` holds the
+    starting lengthscales of time, x and y, and the shear starts at zero.
     """
 
     def __init__(self, n_windows, smoothness, lengthscale):
@@ -177,6 +182,7 @@ class DriftGP(gpytorch.models.ExactGP):
 
         # Every window starts at rest.
         self.velocity = nn.Parameter(torch.zeros(n_windows, 1, 2))
+        self.shear = nn.Parameter(torch.zeros(n_windows, 1, 1))
         # Every window is standardized before fitting, so the mean is fixed at zero.
         self.mean_module = gpytorch.means.ZeroMean(batch_shape=batch_shape)
 
@@ -194,7 +200,11 @@ class DriftGP(gpytorch.models.ExactGP):
         T = TXY[:, :, :1]
         # Where each point was at time zero, if it moved at its window's velocity.
         shifted = TXY[:, :, 1:] - T * self.velocity
-        inputs = torch.cat((T, shifted), dim=-1)
+        x = shifted[:, :, :1]
+        # Taking the shear times x from y, and then dividing x and y by their lengthscales,
+        # divides the position by T.
+        y = shifted[:, :, 1:] - self.shear * x
+        inputs = torch.cat((T, x, y), dim=-1)
         mean = self.mean_module(inputs)
         covariance = self.covar_module(inputs)
         return gpytorch.distributions.MultivariateNormal(mean, covariance)
@@ -263,32 +273,33 @@ def _fit_windows(gp, TXY, Z, max_steps, lr):
     return velocity, variance
 
 
-def _covariance(TXY, other, velocity, lengthscale, outputscale, smoothness):
+def _covariance(TXY, other, velocity, shear, lengthscale, outputscale, smoothness):
     """Return every window's covariance of two sets of points, the one of `DriftGP`.
 
     `TXY (n_windows, n, 3)` and `other (n_windows, m, 3)` give `(n_windows, n, m)`,
-    without noise. `velocity` is `(n_windows, 2)`, `lengthscale` `(n_windows, 3)` and
-    `outputscale` `(n_windows,)`.
+    without noise. `velocity` is `(n_windows, 2)`, `shear` `(n_windows,)`, `lengthscale`
+    `(n_windows, 3)` and `outputscale` `(n_windows,)`.
     """
     time_gap = TXY[:, :, None, 0] - other[:, None, :, 0]
+    # The parts of the gap that are left once both points are carried to the same time.
+    gap_x = TXY[:, :, None, 1] - other[:, None, :, 1] - time_gap * velocity[:, 0, None, None]
+    gap_y = TXY[:, :, None, 2] - other[:, None, :, 2] - time_gap * velocity[:, 1, None, None]
+    gap_y = gap_y - shear[:, None, None] * gap_x
     squared = (time_gap / lengthscale[:, 0, None, None]).square()
-    for axis in (1, 2):
-        gap = TXY[:, :, None, axis] - other[:, None, :, axis]
-        # The part of the gap that is left once both points are carried to the same time.
-        gap = gap - time_gap * velocity[:, axis - 1, None, None]
-        squared = squared + (gap / lengthscale[:, axis, None, None]).square()
+    squared = squared + (gap_x / lengthscale[:, 1, None, None]).square()
+    squared = squared + (gap_y / lengthscale[:, 2, None, None]).square()
     # The floor keeps the derivative of the square root finite on the diagonal.
     distance = squared.clamp_min(1e-12).sqrt()
     return outputscale[:, None, None] * _matern(distance, smoothness)
 
 
 def _fisher_information(gp, TXY):
-    """Return the Fisher information `(n_windows, 7, 7)` of all parameters of every window.
+    """Return the Fisher information `(n_windows, 8, 8)` of all parameters of every window.
 
     Its entries are I_ij = tr(S^-1 dS/di S^-1 dS/dj) / 2, where S is the covariance of all
     points of the window, `TXY (n_windows, n_points, 3)`, with the noise. The parameters
-    are the ones GPyTorch optimizes: the two velocity components and the raw values of the
-    three lengthscales, the variance and the noise variance.
+    are the ones the fit optimizes: the two velocity components, the raw values of the
+    three lengthscales, the variance and the noise variance, and the shear.
     """
     scale = gp.covar_module
     matern = scale.base_kernel
@@ -299,13 +310,14 @@ def _fisher_information(gp, TXY):
             matern.raw_lengthscale[:, 0, :],
             scale.raw_outputscale[:, None],
             noise.raw_noise,
+            gp.shear[:, 0, :],
         ),
         dim=1,
     )
     identity = torch.eye(TXY.shape[1], dtype=torch.float64, device=TXY.device)
 
     def window_information(parameters, TXY):
-        """Return the information `(7, 7)` of one window at its `parameters (7,)`."""
+        """Return the information `(8, 8)` of one window at its `parameters (8,)`."""
 
         def noisy_covariance(parameters):
             """Return S for these parameters."""
@@ -313,6 +325,7 @@ def _fisher_information(gp, TXY):
                 TXY[None],
                 TXY[None],
                 parameters[None, :2],
+                parameters[7:8],
                 matern.raw_lengthscale_constraint.transform(parameters[None, 2:5]),
                 scale.raw_outputscale_constraint.transform(parameters[5:6]),
                 matern.nu,
@@ -339,7 +352,7 @@ def _velocity_variance(information):
     """Return the variances `(n_windows, 2)` of the velocity from the full information.
 
     They are the first two diagonal entries of the inverse of `information
-    (n_windows, 7, 7)`, so they include the uncertainty of the other parameters. A window
+    (n_windows, 8, 8)`, so they include the uncertainty of the other parameters. A window
     whose matrix is not positive definite gets an infinite variance.
     """
     factor, failed = torch.linalg.cholesky_ex(information)
