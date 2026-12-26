@@ -267,7 +267,6 @@ def numbers(summaries, settings):
     n_images = first["n_times"]
     grid = first["grid"]
     shown = [summaries[i] for i in settings["FIGURE_CASES"]]
-    lead = shown[0]
 
     text = HEADER
 
@@ -288,8 +287,6 @@ def numbers(summaries, settings):
     text += _command("RmsMin", f"{min(rms):.1f}")
     text += _command("RmsMax", f"{max(rms):.1f}")
     text += _command("ShownCases", phrases(shown))
-    text += _command("LeadCase", lead["phrase"])
-    text += _command("LeadTime", lead["middle_time"])
 
     text += "\n% The settings of the transport model.\n"
     model = first["model"]

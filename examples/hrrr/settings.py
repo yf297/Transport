@@ -5,13 +5,13 @@ figures of the paper's HRRR section follow.
 """
 
 # Side of each square region, in km.
-SIDE = 420
+SIDE = 450
 # Hours after the first image.
 HOURS = 4
 # Keep every FACTOR-th point of HRRR's 3 km grid.
 FACTOR = 2
 # The scalar: "water_vapor" or "dewpoint".
-VARIABLE = "water_vapor"
+VARIABLE = "dewpoint"
 
 # One region and time per case: `place` names the region in the text and tables (or None
 # for its coordinates), `center` is (longitude, latitude), `date` the first time in UTC and
@@ -24,7 +24,7 @@ CASES = [
     #{"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22 06:00", "level": 300},
     #{"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22 06:00", "level": 500},
 ]
-# Positions in CASES of the cases drawn in Figure 1. The first is also drawn in Figure 2.
+# Positions in CASES of the cases drawn in Figures 1 and 2.
 #FIGURE_CASES = [0, 1, 2]
 FIGURE_CASES = list(range(len(CASES)))
 
@@ -36,7 +36,7 @@ MODEL = {
     "time_lengthscale_hours": 12,
     # Starting noise variance, as a fraction of the variance.
     "noise_fraction": 0.01,
-    "lengthscale_per_side": 4,
+    "lengthscale_per_side": 5,
 }
 FIT = {
     "batch_size": 4096,

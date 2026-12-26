@@ -36,6 +36,10 @@ _ARROW_COLOR = "#22d3ee"
 _ARROW_WIDTH = 0.0051
 # The reference arrow sits on the white page, so it is drawn dark.
 _KEY_COLOR = "#14213d"
+# A title starts this far above its panel, as a fraction of the panel's height, and the
+# reference arrow is level with the middle of its letters.
+_TITLE_HEIGHT = 1.03
+_KEY_HEIGHT = 1.055
 # About this many arrows fit across the longer side of a panel.
 _ARROWS_ACROSS = 11
 # Streamlines start on an even grid of seeds, this many per side and this far in from the
@@ -76,7 +80,8 @@ def samples(*shown, times=(0, -1), titles=None, extent=None, across="times", str
     `across` says what goes from left to right, "times" or "samples", and the other goes
     from top to bottom. A scalar must be on a regular grid and is an image. Scalars with
     the same units share one color scale and one color bar. Velocities are arrows whose
-    length is the square root of the speed, with one arrow to their right for the scale.
+    length is the square root of the speed, with one arrow in the title line of each panel
+    for the scale.
     With `streamlines`, a velocity on a regular grid is instead drawn as streamlines, wider
     and lighter where it is faster, with a color bar for the speed. `times` is one frame
     number of the first sample or several, where 0 is the first time and -1 the last, and
@@ -94,10 +99,8 @@ def samples(*shown, times=(0, -1), titles=None, extent=None, across="times", str
         scales = _scales(shown, streamlines)
         high_speed = _high_speed(shown, 95)
         fig, axes = _panels(shown, len(chosen), extent, scales, across)
-        slot = _key_slot(fig, axes, scales)
         for index, time in enumerate(chosen):
             _draw_time(axes[:, index], shown, time, titles, extent, scales, high_speed)
-        _draw_side_key(fig, slot, axes, shown, scales, extent, high_speed)
         plt.close(fig)
     return fig
 
@@ -114,12 +117,10 @@ def video(*shown, titles=None, extent=None, streamlines=False):
         scales = _scales(shown, streamlines)
         high_speed = _high_speed(shown, 95)
         fig, axes = _panels(shown, 1, extent, scales, across="times")
-        slot = _key_slot(fig, axes, scales)
         frames = []
         for time in shown[0].points.T.unique().tolist():
             frame = _draw_time(axes[:, 0], shown, time, titles, extent, scales, high_speed)
             frames.append(frame)
-        _draw_side_key(fig, slot, axes, shown, scales, extent, high_speed)
         animation = matplotlib.animation.ArtistAnimation(
             fig,
             frames,
@@ -355,8 +356,9 @@ def _draw_time(axes, shown, time, titles, extent, scales, high_speed):
         ax = axes[row]
         title = sample.points.time_label(time)
         if titles is not None:
-            title = f"{titles[row]}, {title}"
-        text = ax.text(0, 1.03, title, transform=ax.transAxes)
+            # The name goes above the time, which shares its line with the scale arrow.
+            title = f"{titles[row]}\n{title}"
+        text = ax.text(0, _TITLE_HEIGHT, title, transform=ax.transAxes)
         drawn.append(text)
         if not isinstance(sample, VelocitySample):
             drawn.append(_draw_scalar(ax, sample, time, scales[row]))
@@ -365,6 +367,7 @@ def _draw_time(axes, shown, time, titles, extent, scales, high_speed):
             rows = _arrow_rows(XY, sample.points.grid, extent)
             arrows = _draw_arrows(ax, XY[rows], UV[rows], extent, high_speed, _ARROW_COLOR)
             drawn.append(arrows)
+            drawn.append(_draw_key(ax, arrows, extent, high_speed, sample.units))
         else:
             drawn.extend(_draw_streamlines(ax, sample, time, extent, scales[row]))
     return drawn
@@ -527,67 +530,29 @@ def _draw_arrows(ax, XY, UV, extent, high_speed, color):
     )
 
 
-def _key_slot(fig, axes, scales):
-    """Reserve room for the scale arrow to the right of the arrow panels, and return it.
+def _draw_key(ax, arrows, extent, high_speed, units):
+    """Draw the arrow that shows the scale of `arrows`, in the title line, and return it.
 
-    The room is an invisible color bar, so the arrow sits where a color bar would. Without
-    a sample drawn with arrows there is none, and the result is None.
+    It points right and ends at the right edge of the panel, with its speed to its left.
     """
-    arrows = []
-    for row, scale in enumerate(scales):
-        if scale is None:
-            arrows.append(row)
-    if not arrows:
-        return None
-    # A color bar's room is a share of the width of its panels. The label of the arrow
-    # needs the same room however many columns of panels there are, so the share is the
-    # usual 0.15 for two columns and changes with their number.
-    columns = set()
-    for ax in axes[arrows].reshape(-1):
-        columns.add(ax.get_subplotspec().colspan.start)
-    slot = fig.colorbar(
-        matplotlib.cm.ScalarMappable(cmap=_SCALAR_CMAP),
-        ax=axes[arrows],
-        fraction=0.3 / len(columns),
-        shrink=0.8,
-        aspect=6,
-        pad=0.01,
-    )
-    slot.ax.set_visible(False)
-    return slot
-
-
-def _draw_side_key(fig, slot, axes, shown, scales, extent, high_speed):
-    """Draw the arrow that shows the scale, pointing up in the middle of `slot`.
-
-    It must be drawn last, after every title and color bar, because only then is the place
-    of the slot final.
-    """
-    if slot is None:
-        return
-    row = scales.index(None)
-    ax = axes[row, 0]
-    # Matplotlib takes the scale from drawn arrows, so a hidden one carries it.
-    corner = np.array([[extent[0], extent[2]]])
-    hidden = _draw_arrows(ax, corner, np.zeros((1, 2)), extent, high_speed, _KEY_COLOR)
-    hidden.set_visible(False)
     reference = float(f"{high_speed:.1g}")
     label = f"{reference:g}"
-    if shown[row].units is not None:
-        label = f"{reference:g} {shown[row].units}"
-    # Drawing the figure once puts every panel and the slot in their final places.
-    fig.canvas.draw()
-    box = slot.ax.get_position()
-    ax.quiverkey(
-        hidden,
-        box.x0 + 0.45 * box.width,
-        box.y0 + box.height / 2,
+    if units is not None:
+        label = f"{reference:g} {units}"
+    left, right, bottom, top = extent
+    # The length of the arrow, as a fraction of the panel's width.
+    length = 1.1 * _arrow_spacing(extent) * np.sqrt(reference / high_speed) / (right - left)
+    return ax.quiverkey(
+        arrows,
+        1 - length,
+        _KEY_HEIGHT,
         np.sqrt(reference),
         label,
-        labelpos="S",
-        coordinates="figure",
+        # The arrow starts at the place given, and its label is left of that.
+        labelpos="W",
+        labelsep=0.04,
+        coordinates="axes",
         color=_KEY_COLOR,
-        angle=90,
     )
 
 

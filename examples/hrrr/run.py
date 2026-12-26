@@ -21,6 +21,8 @@ import argparse
 import json
 
 import matplotlib
+import matplotlib.cm
+import matplotlib.colors
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
@@ -31,6 +33,10 @@ import write
 from transport import HOUR, KM, plot
 
 SCALAR_NAMES = {"water_vapor": "Water vapor", "dewpoint": "Dew point"}
+# The estimate is drawn as bright orange arrows, and the HRRR wind as the cyan ones of the
+# package. The line of the RMSE has a dark purple of the error colors.
+ESTIMATE_COLOR = "#fb923c"
+ERROR_LINE_COLOR = "#3d1785"
 
 
 def case_key(case):
@@ -195,7 +201,6 @@ def describe(data):
         "side_km": data["side_km"],
         "first_time": labels[0].replace(" UTC", ""),
         "last_time": labels[-1].replace(" UTC", ""),
-        "middle_time": labels[len(labels) // 2],
         "n_times": len(times),
         "grid": list(wind.points.grid),
         "spacing_km": float(abs(XY[1, 0] - XY[0, 0])),
@@ -248,17 +253,116 @@ def summarize(result):
 # ----------------------------------------------------------------------------- figures
 
 
-def figure_estimate(result, path):
-    """Draw Figure 2: the HRRR wind and the estimate of one case, at the middle image."""
-    fig = plot.samples(
-        result["wind"],
-        result["estimate"],
-        times=settings.HOURS // 2,
-        across="samples",
-        titles=["HRRR wind", "Estimate"],
-    )
-    fig.savefig(path)
-    plt.close(fig)
+def figure_estimate(summaries, fields, estimates, path):
+    """Draw Figure 2: one column per case, the estimate, the size of its error and its RMSE.
+
+    `summaries` and `fields` are as in `figure_cases`, `estimates` holds the estimate of
+    each case of FIGURE_CASES in their order, and the cases drawn are those of Figure 1.
+    The first row is the estimate at the middle image, as orange arrows on the scale of
+    the wind in Figure 1. The second row is the size of its error at that image, on one
+    color scale. The third row is the RMSE of the estimate at every image, with a ring on
+    the image of the rows above.
+    """
+    labels = [summaries[position]["tag"] for position in settings.FIGURE_CASES]
+    winds = [fields[position][1] for position in settings.FIGURE_CASES]
+    columns = len(winds)
+    high = plot._high_speed(winds, 95)
+    proj = winds[0].points.proj
+    times = winds[0].points.T.unique().tolist()
+    shown = len(times) // 2
+    hours = []
+    for time in times:
+        hours.append(winds[0].points.time_label(time).replace(" UTC", ""))
+
+    # The size of the error of each case, and its RMSE at each image.
+    sizes = []
+    curves = []
+    for wind, estimate in zip(winds, estimates):
+        error = estimate - wind
+        size = error.speed()
+        curve = []
+        for frame in range(len(times)):
+            curve.append(size.frames(frame).rms())
+        sizes.append(size)
+        curves.append(curve)
+    # The maps of the error share one color scale, and the plots of the RMSE one axis.
+    highest = 0.0
+    for size in sizes:
+        highest = max(highest, np.percentile(size.values.numpy(), 99.5))
+    norm = matplotlib.colors.Normalize(0, highest)
+    scale = matplotlib.cm.ScalarMappable(norm=norm, cmap=plot._ERROR_CMAP)
+    top = 1.1 * np.max(curves)
+
+    with matplotlib.rc_context(plot._STYLE):
+        # The figure is tall enough for the maps to be as wide as their columns, so that
+        # the three rows line up.
+        fig = plt.figure(
+            figsize=(plot._PANEL_WIDTH * columns, plot._PANEL_HEIGHT * 3.1),
+            layout="constrained",
+        )
+        # Two rows of maps, and a shorter row of plots.
+        grid = fig.add_gridspec(3, columns, height_ratios=(1, 1, 0.5))
+        error_axes = []
+        for col in range(columns):
+            estimate = estimates[col]
+            extent = plot._extent([estimate])
+            middle = times[shown]
+            title = estimate.points.time_label(middle)
+
+            ax = fig.add_subplot(grid[0, col], projection=proj)
+            plot._map(ax, proj, extent)
+            XY, UV = plot._frame(estimate, middle)
+            rows = plot._arrow_rows(XY, estimate.points.grid, extent)
+            arrows = plot._draw_arrows(ax, XY[rows], UV[rows], extent, high, ESTIMATE_COLOR)
+            plot._draw_key(ax, arrows, extent, high, estimate.units)
+            ax.text(0, plot._TITLE_HEIGHT, title, transform=ax.transAxes)
+            # The case's name, in bold, above the title line and on two lines as in Figure 1.
+            ax.text(
+                0.5,
+                1.17,
+                labels[col].replace(", ", "\n"),
+                transform=ax.transAxes,
+                ha="center",
+                multialignment="center",
+                fontweight="semibold",
+            )
+            ax.set_xlabel("")
+            ax.tick_params(labelbottom=False)
+            if col > 0:
+                ax.set_ylabel("")
+                ax.tick_params(labelleft=False)
+
+            ax = fig.add_subplot(grid[1, col], projection=proj)
+            plot._map(ax, proj, extent)
+            plot._draw_scalar(ax, sizes[col], middle, scale)
+            ax.text(0, plot._TITLE_HEIGHT, title, transform=ax.transAxes)
+            if col > 0:
+                ax.set_ylabel("")
+                ax.tick_params(labelleft=False)
+            error_axes.append(ax)
+
+            ax = fig.add_subplot(grid[2, col])
+            ax.plot(hours, curves[col], color=ERROR_LINE_COLOR, linewidth=1.3, marker=".")
+            ax.plot(
+                hours[shown],
+                curves[col][shown],
+                marker="o",
+                markersize=7,
+                markerfacecolor="none",
+                markeredgecolor=ERROR_LINE_COLOR,
+            )
+            ax.set_ylim(0, top)
+            ax.set_xlabel("Time (UTC)")
+            ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
+            ax.spines[["top", "right"]].set_visible(False)
+            if col == 0:
+                ax.set_ylabel(f"RMSE ({estimate.units})")
+            else:
+                ax.tick_params(labelleft=False)
+        colorbar = fig.colorbar(scale, ax=error_axes, shrink=0.8, extend="max")
+        colorbar.set_label(f"Size of the error ({estimates[0].units})")
+        fig.savefig(path)
+        plt.close(fig)
 
 
 def figure_cases(summaries, fields, path):
@@ -266,12 +370,15 @@ def figure_cases(summaries, fields, path):
 
     `summaries` and `fields` hold every case, the first with its labels and the second as
     (scalar, wind), and the cases drawn are those of FIGURE_CASES. The scalar is drawn at
-    the first, middle and last image and the wind at the middle image. It uses the pieces
-    that `transport.plot.samples` draws with, so it looks like the other figures.
+    the first, middle and last image and the wind at the middle image. Every wind panel
+    has the same arrow scale, which comes from the winds of all the cases drawn. It uses
+    the pieces that `transport.plot.samples` draws with, so it looks like the other figures.
     """
     labels = [summaries[position]["tag"] for position in settings.FIGURE_CASES]
     fields = [fields[position] for position in settings.FIGURE_CASES]
     rows = len(fields)
+    winds = [wind for scalar, wind in fields]
+    high = plot._high_speed(winds, 95)
     with matplotlib.rc_context(plot._STYLE):
         fig, axes = plt.subplots(
             rows,
@@ -281,12 +388,10 @@ def figure_cases(summaries, fields, path):
             layout="constrained",
             subplot_kw={"projection": fields[0][0].points.proj},
         )
-        keys = []
         for row in range(rows):
             scalar, wind = fields[row]
             extent = plot._extent([scalar, wind])
             scale, _ = plot._scales([scalar, wind], False)
-            high = plot._high_speed([wind], 95)
             times = scalar.points.T.unique().tolist()
             first = times[0]
             middle = times[len(times) // 2]
@@ -300,11 +405,6 @@ def figure_cases(summaries, fields, path):
             plot._draw_time([ax], [wind], middle, None, extent, [None], high)
             colorbar = fig.colorbar(scale, ax=axes[row, :3], shrink=0.8, extend="both")
             colorbar.set_label(f"{SCALAR_NAMES[settings.VARIABLE]} ({scalar.units})")
-            # Each case has its own wind speeds, so each row has its own scale arrow beside
-            # its wind panel. The room is kept now; the arrow is drawn once the layout is final.
-            wind_axes = np.array([[ax]])
-            slot = plot._key_slot(fig, wind_axes, [None])
-            keys.append((slot, wind_axes, wind, extent, high))
             # The case's name, in bold, left of the row's y labels. It goes on two lines,
             # because on one line it is longer than the row is tall and the layout fails.
             label = labels[row].replace(", ", "\n")
@@ -326,8 +426,6 @@ def figure_cases(summaries, fields, path):
         for ax in axes[:, 1:].ravel():
             ax.set_ylabel("")
             ax.tick_params(labelleft=False)
-        for slot, wind_axes, wind, extent, high in keys:
-            plot._draw_side_key(fig, slot, wind_axes, [wind], [None], extent, high)
         fig.savefig(path)
         plt.close(fig)
 
@@ -350,13 +448,15 @@ def run(with_drift):
 
     summaries = []
     fields = []
+    # The estimates are kept only for the cases of the figures.
+    estimates = {}
     for position, case in enumerate(settings.CASES):
         data = load_case(case)
         result = fit_case(data, with_drift)
         summaries.append(summarize(result))
         fields.append((result["scalar"], result["wind"]))
-        if position == settings.FIGURE_CASES[0]:
-            figure_estimate(result, folder / "estimate.pdf")
+        if position in settings.FIGURE_CASES:
+            estimates[position] = result["estimate"]
 
     # The settings the paper quotes are saved with the results, so that `write.py` can run
     # later without depending on what settings.py holds by then.
@@ -374,6 +474,8 @@ def run(with_drift):
 
     write.label_cases(summaries)
     figure_cases(summaries, fields, folder / "cases.pdf")
+    drawn = [estimates[position] for position in settings.FIGURE_CASES]
+    figure_estimate(summaries, fields, drawn, folder / "estimate.pdf")
     print(f"saved {folder}", flush=True)
     write.write_paper()
 
