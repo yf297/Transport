@@ -444,7 +444,7 @@ def fit_table(summaries):
     head += [
         "$\\hat\\sigma^2$",
         "$\\hat l_0$",
-        "$\\hat\\tau^2$",
+        "$\\hat\\tau^2 / \\hat\\sigma^2$ (\\%)",
         "RMS",
         "RMSE",
     ]
@@ -458,7 +458,7 @@ def fit_table(summaries):
         cells += [
             physical(s["sigma"] ** 2),
             f"{s['time_lengthscale_hours']:.1f}",
-            physical(s["noise_variance"]),
+            f"{100 * s['noise_variance'] / s['sigma'] ** 2:.2f}",
             f"{s['rms']:.2f}",
             f"{s['rmse']:.2f}",
         ]
