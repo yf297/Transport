@@ -1,12 +1,11 @@
 """Fit of a transport GP to a scalar sample.
 
-The fit takes `max_steps` steps of Adam on stratified batches of points, drawn anew at
-every step, and step 0 only reports the starting values. Every learning rate starts at its largest
-value and falls in a straight line, which is a polynomial decay of power 1, to reach zero
-after the last step.
+The fit takes `max_steps` steps of Adam on batches of points, drawn anew at every step,
+and step 0 only reports the starting values. A batch takes the pixels nearest to scrambled
+Sobol points, each at every time. Every learning rate starts at its largest value and falls
+in a straight line, which is a polynomial decay of power 1, to reach zero after the last
+step.
 """
-
-import math
 
 import torch
 
@@ -28,17 +27,18 @@ def fit_scalar(
 ):
     """Fit the flow and the covariance of `gp` to a scalar by maximum likelihood.
 
-    The scalar must be on a regular grid. Each step uses one batch of `batch_size` points,
-    where None takes all of them. A batch is stratified: its pixels are spread evenly in
-    space, and each is taken at every time.
+    The scalar must be on a regular grid. Each step uses one batch of about `batch_size`
+    points: the pixels nearest to scrambled Sobol points, each at every time. None takes
+    512 pixels at every time. The pixels are spread the most evenly when their number,
+    `batch_size` over the number of times, is a power of two.
     The velocity sample `reference` is only compared with the estimate in the report, every
     `log_every` steps.
     """
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
-    if batch_size is None:
-        batch_size = len(Z)
     n_times, n_y, n_x = scalar.points.grid
+    if batch_size is None:
+        batch_size = 512 * n_times
     # Every pixel is taken at all times, so this rounds the batch down to whole pixels.
     n_pixels = min(batch_size // n_times, n_y * n_x)
 
@@ -56,7 +56,7 @@ def fit_scalar(
         with exact():
             for step in range(max_steps + 1):
                 if step > 0:
-                    rows = _stratified_rows(scalar.points.grid, n_pixels, torch.default_generator)
+                    rows = _sobol_rows(scalar.points.grid, n_pixels, torch.default_generator)
                     rows = rows.to(device)
                     optimizer.zero_grad()
                     loss = gp.loss(TXY[rows], Z[rows])
@@ -76,27 +76,23 @@ def fit_scalar(
         gp.cpu()
 
 
-def _stratified_rows(grid, n_pixels, generator):
-    """Return the rows of `n_pixels` pixels at every time, spread evenly over a regular grid.
+def _sobol_rows(grid, n_pixels, generator):
+    """Return the rows, at every time, of the pixels nearest to scrambled Sobol points.
 
-    The y-x grid is cut into at least `n_pixels` nearly square cells that cover all of it.
-    Each cell gives one random pixel, and random pixels are dropped to leave `n_pixels`.
-    `grid` is (n_times, n_y, n_x), with x varying fastest.
+    `n_pixels` Sobol points are drawn over the y-x grid, scrambled with a seed taken from
+    `generator`, and each is rounded to a pixel. A pixel that two points share is taken
+    once, so a batch can be a little short. `grid` is (n_times, n_y, n_x), with x varying
+    fastest.
     """
     n_times, n_y, n_x = grid
-    cells_y = math.ceil(math.sqrt(n_pixels * n_y / n_x))
-    cells_x = math.ceil(n_pixels / cells_y)
-    # Whole numbers spaced evenly from 0 to the width of the grid, so no cell is empty.
-    edges_y = torch.arange(cells_y + 1) * n_y // cells_y
-    edges_x = torch.arange(cells_x + 1) * n_x // cells_x
-    corner_y, corner_x = torch.meshgrid(edges_y[:-1], edges_x[:-1], indexing="ij")
-    height, width = torch.meshgrid(edges_y.diff(), edges_x.diff(), indexing="ij")
-    y = corner_y + (height * torch.rand(cells_y, cells_x, generator=generator)).long()
-    x = corner_x + (width * torch.rand(cells_y, cells_x, generator=generator)).long()
-    pixels = (y * n_x + x).reshape(-1)
-    kept = torch.randperm(len(pixels), generator=generator)[:n_pixels]
+    seed = torch.randint(2**31 - 1, (1,), generator=generator).item()
+    engine = torch.quasirandom.SobolEngine(2, scramble=True, seed=seed)
+    # In double precision every point is below 1, so every pixel is on the grid.
+    u = engine.draw(n_pixels, dtype=torch.float64)
+    pixels = (u[:, 0] * n_y).long() * n_x + (u[:, 1] * n_x).long()
+    pixels = torch.unique(pixels)
     first_rows = n_y * n_x * torch.arange(n_times)
-    return (first_rows[:, None] + pixels[kept][None, :]).reshape(-1)
+    return (first_rows[:, None] + pixels[None, :]).reshape(-1)
 
 
 def _report_rates(optimizer):
