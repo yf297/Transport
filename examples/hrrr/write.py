@@ -129,8 +129,14 @@ def physical(value):
     power = math.floor(math.log10(abs(value)))
     if -3 <= power < 4:
         return significant(value, 3)
+    return power_of_ten(value)
+
+
+def power_of_ten(value):
+    """Return the value as a number times a power of ten, with the exponent in small type."""
+    power = math.floor(math.log10(abs(value)))
     mantissa = value / 10.0**power
-    return f"${mantissa:.2f} \\times 10^{{{power}}}$"
+    return f"${mantissa:.2f} \\cdot 10^{{\\scriptscriptstyle {power}}}$"
 
 
 def fraction(value):
@@ -440,7 +446,7 @@ def fit_table(summaries):
     head += [
         "$\\hat\\sigma^2$",
         "$\\hat l_0$",
-        "$\\hat\\tau^2 / \\hat\\sigma^2$ (\\%)",
+        "$\\hat\\tau^2$",
         "RMS",
         "RMSE",
     ]
@@ -454,7 +460,7 @@ def fit_table(summaries):
         cells += [
             physical(s["sigma"] ** 2),
             f"{s['time_lengthscale_hours']:.1f}",
-            f"{100 * s['noise_variance'] / s['sigma'] ** 2:.2f}",
+            power_of_ten(s["noise_variance"]),
             f"{s['rms']:.2f}",
             f"{s['rmse']:.2f}",
         ]

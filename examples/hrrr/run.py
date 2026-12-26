@@ -21,8 +21,6 @@ import argparse
 import json
 
 import matplotlib
-import matplotlib.cm
-import matplotlib.colors
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
@@ -34,7 +32,7 @@ from transport import HOUR, KM, plot
 
 SCALAR_NAMES = {"water_vapor": "Water vapor", "dewpoint": "Dew point"}
 # The estimate is drawn as bright orange arrows, and the HRRR wind as the cyan ones of the
-# package. The line of the RMSE has a dark purple of the error colors.
+# package. The line of the RMSE is a dark purple.
 ESTIMATE_COLOR = "#fb923c"
 ERROR_LINE_COLOR = "#3d1785"
 
@@ -254,14 +252,13 @@ def summarize(result):
 
 
 def figure_estimate(summaries, fields, estimates, path):
-    """Draw Figure 2: one column per case, the estimate, the size of its error and its RMSE.
+    """Draw Figure 2: one column per case, the estimate and its RMSE.
 
     `summaries` and `fields` are as in `figure_cases`, `estimates` holds the estimate of
     each case of FIGURE_CASES in their order, and the cases drawn are those of Figure 1.
     The first row is the estimate at the middle image, as orange arrows on the scale of
-    the wind in Figure 1. The second row is the size of its error at that image, on one
-    color scale. The third row is the RMSE of the estimate at every image, with a ring on
-    the image of the rows above.
+    the wind in Figure 1. The second row is the RMSE of the estimate at every image, with
+    a ring on the image of the first row.
     """
     labels = [summaries[position]["tag"] for position in settings.FIGURE_CASES]
     winds = [fields[position][1] for position in settings.FIGURE_CASES]
@@ -274,8 +271,7 @@ def figure_estimate(summaries, fields, estimates, path):
     for time in times:
         hours.append(winds[0].points.time_label(time).replace(" UTC", ""))
 
-    # The size of the error of each case, and its RMSE at each image.
-    sizes = []
+    # The RMSE of each case at each image.
     curves = []
     for wind, estimate in zip(winds, estimates):
         error = estimate - wind
@@ -283,26 +279,19 @@ def figure_estimate(summaries, fields, estimates, path):
         curve = []
         for frame in range(len(times)):
             curve.append(size.frames(frame).rms())
-        sizes.append(size)
         curves.append(curve)
-    # The maps of the error share one color scale, and the plots of the RMSE one axis.
-    highest = 0.0
-    for size in sizes:
-        highest = max(highest, np.percentile(size.values.numpy(), 99.5))
-    norm = matplotlib.colors.Normalize(0, highest)
-    scale = matplotlib.cm.ScalarMappable(norm=norm, cmap=plot._ERROR_CMAP)
+    # The plots of the RMSE share one axis.
     top = 1.1 * np.max(curves)
 
     with matplotlib.rc_context(plot._STYLE):
         # The figure is tall enough for the maps to be as wide as their columns, so that
-        # the three rows line up.
+        # the two rows line up.
         fig = plt.figure(
-            figsize=(plot._PANEL_WIDTH * columns, plot._PANEL_HEIGHT * 3.1),
+            figsize=(plot._PANEL_WIDTH * columns, plot._PANEL_HEIGHT * 2.2),
             layout="constrained",
         )
-        # Two rows of maps, and a shorter row of plots.
-        grid = fig.add_gridspec(3, columns, height_ratios=(1, 1, 0.5))
-        error_axes = []
+        # A row of maps, and a shorter row of plots.
+        grid = fig.add_gridspec(2, columns, height_ratios=(1, 0.5))
         for col in range(columns):
             estimate = estimates[col]
             extent = plot._extent([estimate])
@@ -316,32 +305,19 @@ def figure_estimate(summaries, fields, estimates, path):
             arrows = plot._draw_arrows(ax, XY[rows], UV[rows], extent, high, ESTIMATE_COLOR)
             plot._draw_key(ax, arrows, extent, high, estimate.units)
             ax.text(0, plot._TITLE_HEIGHT, title, transform=ax.transAxes)
-            # The case's name, in bold, above the title line and on two lines as in Figure 1.
-            ax.text(
-                0.5,
-                1.17,
+            # The case's name, in bold and on two lines as in Figure 1. The gap, in points,
+            # leaves room for the line with the time and the scale arrow.
+            ax.set_title(
                 labels[col].replace(", ", "\n"),
-                transform=ax.transAxes,
-                ha="center",
-                multialignment="center",
+                fontsize=plot._STYLE["font.size"],
                 fontweight="semibold",
+                pad=14,
             )
-            ax.set_xlabel("")
-            ax.tick_params(labelbottom=False)
             if col > 0:
                 ax.set_ylabel("")
                 ax.tick_params(labelleft=False)
 
-            ax = fig.add_subplot(grid[1, col], projection=proj)
-            plot._map(ax, proj, extent)
-            plot._draw_scalar(ax, sizes[col], middle, scale)
-            ax.text(0, plot._TITLE_HEIGHT, title, transform=ax.transAxes)
-            if col > 0:
-                ax.set_ylabel("")
-                ax.tick_params(labelleft=False)
-            error_axes.append(ax)
-
-            ax = fig.add_subplot(grid[2, col])
+            ax = fig.add_subplot(grid[1, col])
             ax.plot(hours, curves[col], color=ERROR_LINE_COLOR, linewidth=1.3, marker=".")
             ax.plot(
                 hours[shown],
@@ -359,8 +335,6 @@ def figure_estimate(summaries, fields, estimates, path):
                 ax.set_ylabel(f"RMSE ({estimate.units})")
             else:
                 ax.tick_params(labelleft=False)
-        colorbar = fig.colorbar(scale, ax=error_axes, shrink=0.8, extend="max")
-        colorbar.set_label(f"Size of the error ({estimates[0].units})")
         fig.savefig(path)
         plt.close(fig)
 
