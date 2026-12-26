@@ -23,8 +23,9 @@ the **velocity** of that flow. The HRRR wind is used only to check the estimate.
 ## The HRRR example and the paper
 
 ```
-python examples/hrrr/run.py      # fit the cases and write them into the paper
-python examples/hrrr/write.py    # write the paper again from the saved results, without fitting
+python examples/hrrr/run.py           # fit the cases and write them into the paper
+python examples/hrrr/run.py --look    # no fit: only the figure and the table of the cases
+python examples/hrrr/write.py         # write the paper again from the saved results
 ```
 
 `settings.py` holds the cases and every setting, and is the only file to edit between

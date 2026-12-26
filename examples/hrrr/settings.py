@@ -17,12 +17,28 @@ VARIABLE = "water_vapor"
 # for its coordinates), `center` is (longitude, latitude), `date` the first time in UTC and
 # `level` the pressure level in mb. A case can also set its own "side" in km.
 CASES = [
+    # 17 September, 06:00-10:00 UTC
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17 06:00", "level": 300},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17 06:00", "level": 400},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17 06:00", "level": 500},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17 06:00", "level": 600},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17 06:00", "level": 700},
+    # 17 September, 18:00-22:00 UTC
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17 18:00", "level": 300},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17 18:00", "level": 400},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17 18:00", "level": 500},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17 18:00", "level": 600},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17 18:00", "level": 700},
+    # 18 September, 06:00-10:00 UTC
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 300},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 400},
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 500},
- #  {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 600},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 600},
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 700},
 ]
 # Positions in CASES of the cases drawn in Figure 1. The first is also drawn in Figure 2.
-FIGURE_CASES = [0, 1]
+#FIGURE_CASES = [0, 1]
+FIGURE_CASES = list(range(len(CASES)))
 
 SEED = 0
 FLOW = {"hidden": 48, "depth": 4, "n_blocks": 4}

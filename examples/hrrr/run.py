@@ -1,12 +1,19 @@
 """Fit the HRRR cases, save their results and write them into the paper.
 
-    python examples/hrrr/run.py
+    python examples/hrrr/run.py           fit the cases
+    python examples/hrrr/run.py --look    look at the cases without fitting them
 
 The cases and every setting are in settings.py. The results go to results/hrrr, and
 `write.py` then writes the numbers, tables and figures of the paper's HRRR section from
 them.
+
+With --look nothing is fit, which takes seconds. It prints the RMS and the maximum of each
+case's wind, and writes only the figure of the cases and the table of the cases into the
+paper, so that a day can be judged before it is fit. The rest of the section keeps the
+last fit until the next run.
 """
 
+import argparse
 import json
 
 import matplotlib
@@ -104,10 +111,10 @@ def fit_drift(scalar):
     return drift.velocity, info
 
 
-def run_case(case):
-    """Load one case and fit the transport model and both baselines to it.
+def load_case(case):
+    """Load the scalar and the wind of one case, and print how fast the wind is.
 
-    Return everything the summary and the figures need, as a dictionary.
+    Return them with the case's name, time and region, as a dictionary.
     """
     name = case_key(case)
     side = case.get("side", settings.SIDE)
@@ -120,7 +127,30 @@ def run_case(case):
         factor=settings.FACTOR,
         variable=settings.VARIABLE,
     )
-    print(f"{name}: wind RMS {wind.speed().rms():.2f} {wind.units}", flush=True)
+    speed = wind.speed()
+    rms = speed.rms()
+    highest = speed.values.max().item()
+    print(f"{name}: wind RMS {rms:.2f}, maximum {highest:.2f} {wind.units}", flush=True)
+    return {
+        "key": name,
+        "date": case["date"],
+        "level": case["level"],
+        "place": case.get("place"),
+        "center": list(case["center"]),
+        "side_km": side,
+        "scalar": scalar,
+        "wind": wind,
+    }
+
+
+def fit_case(data):
+    """Fit the transport model and both baselines to one loaded case.
+
+    Return the case with the three estimates and the fitted values added to it.
+    """
+    name = data["key"]
+    scalar = data["scalar"]
+    wind = data["wind"]
 
     print(f"{name}: transport model", flush=True)
     estimate, model = fit_transport(scalar, wind)
@@ -131,21 +161,12 @@ def run_case(case):
     optical_flow = transport.OpticalFlow(scalar, **settings.OPTICAL_FLOW)
     optical_flow.fit()
 
-    return {
-        "key": name,
-        "date": case["date"],
-        "level": case["level"],
-        "place": case.get("place"),
-        "center": list(case["center"]),
-        "side_km": side,
-        "scalar": scalar,
-        "wind": wind,
-        "estimate": estimate,
-        "model": model,
-        "drift": drift,
-        "drift_info": drift_info,
-        "optical_flow": optical_flow.velocity,
-    }
+    data["estimate"] = estimate
+    data["model"] = model
+    data["drift"] = drift
+    data["drift_info"] = drift_info
+    data["optical_flow"] = optical_flow.velocity
+    return data
 
 
 # ----------------------------------------------------------------------------- summary
@@ -156,15 +177,39 @@ def _rmse(error):
     return float(np.sqrt((error**2).sum(axis=1).mean()))
 
 
-def summarize(result):
-    """Return the numbers the paper uses for one case, as plain Python values."""
-    wind = result["wind"]
-    truth = wind.values.numpy()
-    error = result["estimate"].at(wind.points).values.numpy() - truth
-    speed = np.linalg.norm(truth, axis=1)
+def describe(data):
+    """Return the numbers the paper uses for the data of one case, which need no fit."""
+    wind = data["wind"]
+    speed = wind.speed().values.numpy()
     XY = wind.points.XY.numpy() / KM
     times = np.unique(wind.points.T.numpy())
     labels = [wind.points.time_label(time) for time in times]
+    return {
+        "key": data["key"],
+        "date": data["date"][:10],
+        "level": data["level"],
+        "place": data["place"],
+        "center": data["center"],
+        "side_km": data["side_km"],
+        "first_time": labels[0].replace(" UTC", ""),
+        "last_time": labels[-1].replace(" UTC", ""),
+        "middle_time": labels[len(labels) // 2],
+        "n_times": len(times),
+        "grid": list(wind.points.grid),
+        "spacing_km": float(abs(XY[1, 0] - XY[0, 0])),
+        "n_points": len(speed),
+        "scalar_units": data["scalar"].units,
+        "wind_units": wind.units,
+        "rms": float(np.sqrt((speed**2).mean())),
+        "max": float(speed.max()),
+    }
+
+
+def summarize(result):
+    """Return the numbers the paper uses for one fitted case, as plain Python values."""
+    wind = result["wind"]
+    truth = wind.values.numpy()
+    error = result["estimate"].at(wind.points).values.numpy() - truth
 
     # The common set: the window centers of the drift model, where every method has an estimate.
     common = result["drift"].points
@@ -179,37 +224,20 @@ def summarize(result):
         common_rmse[key] = _rmse(values)
 
     model = result["model"]
-    return {
-        "key": result["key"],
-        "date": result["date"][:10],
-        "level": result["level"],
-        "place": result["place"],
-        "center": result["center"],
-        "side_km": result["side_km"],
-        "first_time": labels[0].replace(" UTC", ""),
-        "last_time": labels[-1].replace(" UTC", ""),
-        "middle_time": labels[len(labels) // 2],
-        "n_times": len(times),
-        "grid": list(wind.points.grid),
-        "spacing_km": float(abs(XY[1, 0] - XY[0, 0])),
-        "n_points": len(truth),
-        "scalar_units": result["scalar"].units,
-        "wind_units": wind.units,
-        "rms": float(np.sqrt((speed**2).mean())),
-        "max": float(speed.max()),
-        "rmse": _rmse(error),
-        "sigma": model["variance"] ** 0.5,
-        "time_lengthscale_hours": model["time_lengthscale_hours"],
-        "lengthscale_km": model["lengthscale_km"],
-        "lengthscale_range_km": model["lengthscale_range_km"],
-        "noise_variance": model["noise_variance"],
-        "model": model,
-        "drift_info": result["drift_info"],
-        "common_grid": list(common.grid),
-        "n_common": len(truth_common),
-        "rms_common": _rmse(truth_common),
-        "common_rmse": common_rmse,
-    }
+    summary = describe(result)
+    summary["rmse"] = _rmse(error)
+    summary["sigma"] = model["variance"] ** 0.5
+    summary["time_lengthscale_hours"] = model["time_lengthscale_hours"]
+    summary["lengthscale_km"] = model["lengthscale_km"]
+    summary["lengthscale_range_km"] = model["lengthscale_range_km"]
+    summary["noise_variance"] = model["noise_variance"]
+    summary["model"] = model
+    summary["drift_info"] = result["drift_info"]
+    summary["common_grid"] = list(common.grid)
+    summary["n_common"] = len(truth_common)
+    summary["rms_common"] = _rmse(truth_common)
+    summary["common_rmse"] = common_rmse
+    return summary
 
 
 # ----------------------------------------------------------------------------- figures
@@ -228,13 +256,16 @@ def figure_estimate(result, path):
     plt.close(fig)
 
 
-def figure_cases(fields, labels, path):
+def figure_cases(summaries, fields, path):
     """Draw Figure 1: one row per case, the scalar at three images and the wind at one.
 
-    `fields` is a list of (scalar, wind), and `labels` names each row. The scalar is drawn
-    at the first, middle and last image and the wind at the middle image. It uses the
-    pieces that `transport.plot.samples` draws with, so it looks like the other figures.
+    `summaries` and `fields` hold every case, the first with its labels and the second as
+    (scalar, wind), and the cases drawn are those of FIGURE_CASES. The scalar is drawn at
+    the first, middle and last image and the wind at the middle image. It uses the pieces
+    that `transport.plot.samples` draws with, so it looks like the other figures.
     """
+    labels = [summaries[position]["tag"] for position in settings.FIGURE_CASES]
+    fields = [fields[position] for position in settings.FIGURE_CASES]
     rows = len(fields)
     with matplotlib.rc_context(plot._STYLE):
         fig, axes = plt.subplots(
@@ -309,7 +340,8 @@ def run():
     summaries = []
     fields = []
     for position, case in enumerate(settings.CASES):
-        result = run_case(case)
+        data = load_case(case)
+        result = fit_case(data)
         summaries.append(summarize(result))
         fields.append((result["scalar"], result["wind"]))
         if position == settings.FIGURE_CASES[0]:
@@ -331,12 +363,33 @@ def run():
         json.dump(saved, file, indent=2)
 
     write.label_cases(summaries)
-    shown_fields = [fields[position] for position in settings.FIGURE_CASES]
-    shown_labels = [summaries[position]["tag"] for position in settings.FIGURE_CASES]
-    figure_cases(shown_fields, shown_labels, folder / "cases.pdf")
+    figure_cases(summaries, fields, folder / "cases.pdf")
     print(f"saved {folder}", flush=True)
     write.write_paper()
 
 
+def look():
+    """Load every case without fitting it, and write its figure and table into the paper."""
+    summaries = []
+    fields = []
+    for case in settings.CASES:
+        data = load_case(case)
+        summaries.append(describe(data))
+        fields.append((data["scalar"], data["wind"]))
+
+    write.label_cases(summaries)
+    folder = write.GENERATED
+    folder.mkdir(parents=True, exist_ok=True)
+    figure_cases(summaries, fields, folder / "cases.pdf")
+    (folder / "cases_table.tex").write_text(write.cases_table(summaries))
+    print(f"wrote cases.pdf and cases_table.tex in {folder}", flush=True)
+
+
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description="Fit the HRRR cases for the paper.")
+    parser.add_argument("--look", action="store_true", help="look at the cases without fitting")
+    arguments = parser.parse_args()
+    if arguments.look:
+        look()
+    else:
+        run()
