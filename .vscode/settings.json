@@ -1,0 +1,27 @@
+{
+    // Long LaTeX paragraphs wrap at the edge of the window instead of running off it.
+    "[latex]": {
+        "editor.wordWrap": "on"
+    },
+    "[tex]": {
+        "editor.wordWrap": "on"
+    },
+    "[bibtex]": {
+        "editor.wordWrap": "on"
+    },
+    // The file tree: a guide line for every level, wide indents, one folder per row.
+    "workbench.tree.renderIndentGuides": "always",
+    "workbench.tree.indent": 20,
+    "explorer.compactFolders": false,
+    // Folders that are never edited by hand stay out of the file tree.
+    "files.exclude": {
+        ".gitignore": true,
+        ".vscode": true,
+        "pyproject.toml": true,
+        "**/__pycache__": true,
+        "**/*.egg-info": true,
+        "**/.ipynb_checkpoints": true,
+        "**/.pytest_cache": true,
+        "**/.ruff_cache": true
+    }
+}

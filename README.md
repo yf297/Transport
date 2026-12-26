@@ -9,12 +9,39 @@ parcel are therefore strongly correlated however far it has moved. The flow is a
 network trained by maximizing the likelihood of the scalar, and the wind is read off as
 the **velocity** of that flow. The HRRR wind is used only to check the estimate.
 
-`hrrr_example.ipynb` runs the whole thing on one HRRR case and compares it with two
-baselines, the drift model and optical flow.
+## Layout
+
+| Folder | Contents |
+| --- | --- |
+| `src/transport` | The package. |
+| `tests` | Its tests. |
+| `examples/hrrr` | The HRRR example of the paper: `settings.py`, `run.py` and `write.py`. |
+| `examples/goes` | The GOES notebook. |
+| `results` | What the examples save. Not in git. |
+| `paper` | The paper, a clone of its Overleaf project with its own git history. Not in this repository's git. |
+
+## The HRRR example and the paper
+
+```
+python examples/hrrr/run.py      # fit the cases and write them into the paper
+python examples/hrrr/write.py    # write the paper again from the saved results, without fitting
+```
+
+`settings.py` holds the cases and every setting, and is the only file to edit between
+runs. `run.py` fits the transport model and two baselines, the drift model and optical
+flow, to each case and saves the results in `results/hrrr`. `write.py` then writes what
+changes with a run into `paper/generated/hrrr`: a LaTeX command for each number
+(`numbers.tex`), the tables of results and the figures.
+
+The prose of the section is written by hand in `paper/sections/hrrr.tex` and uses those
+commands, so it follows the latest run. To see the PDF, commit and push `paper` to Overleaf.
+
+Inside `paper`, `main.tex` is the document, `sections` holds the files written by hand,
+`generated` the files written by the scripts, and `style` the journal's class files.
 
 ## Reading order
 
-All code is in `src/transport`.
+The package is in `src/transport`.
 
 | File | Contents |
 | --- | --- |
