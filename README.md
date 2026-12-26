@@ -23,14 +23,16 @@ the **velocity** of that flow. The HRRR wind is used only to check the estimate.
 ## The HRRR example and the paper
 
 ```
-python examples/hrrr/run.py           # fit the cases and write them into the paper
-python examples/hrrr/run.py --look    # no fit: only the figure and the table of the cases
-python examples/hrrr/write.py         # write the paper again from the saved results
+python examples/hrrr/run.py               # fit the cases and write them into the paper
+python examples/hrrr/run.py --no-drift    # the same, without the drift model
+python examples/hrrr/run.py --look        # no fit: only the figure and the table of the cases
+python examples/hrrr/write.py             # write the paper again from the saved results
 ```
 
 `settings.py` holds the cases and every setting, and is the only file to edit between
 runs. `run.py` fits the transport model and two baselines, the drift model and optical
-flow, to each case and saves the results in `results/hrrr`. `write.py` then writes what
+flow, to each case and saves the results in `results/hrrr`. With `--no-drift` it leaves
+out the drift model. `write.py` then writes what
 changes with a run into `paper/generated/hrrr`: a LaTeX command for each number
 (`numbers.tex`), the tables of results and the figures.
 

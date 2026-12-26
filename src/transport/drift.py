@@ -33,7 +33,7 @@ class Drift:
     the size of each, and are printed on creation. After `fit`, `velocity` is the smoothed
     sample there, `velocity_raw` the estimate before smoothing, `variance (N, 2)` the
     variance of each raw component in squared units, and `bandwidth` the width of the
-    smoothing kernel, which `choose_bandwidth` can choose.
+    smoothing kernel.
     """
 
     def __init__(self, scalar, window_length, stride, smoothness=1.5):
@@ -66,12 +66,11 @@ class Drift:
 
         self.scaling = Scaling(scalar.points)
 
-    def fit(self, max_steps=200, lr=0.05, chunk=512, device="cpu"):
+    def fit(self, bandwidth, max_steps=200, lr=0.05, chunk=512, device="cpu"):
         """Fit every window, `chunk` windows at a time, then smooth.
 
         Each window takes `max_steps` steps of Adam at learning rate `lr`, on all of its
-        points. The smoothing bandwidth is the window's half width; call `smooth` or
-        `choose_bandwidth` to change it.
+        points. `bandwidth` is the width of the smoothing kernel, as in `smooth`.
         """
         points = self.scalar.points
         windows, centers, centers_grid = _window_rows(
@@ -91,13 +90,12 @@ class Drift:
 
         velocities = []
         variances = []
-        others = []
         for start in range(0, len(centers), chunk):
             rows = windows[start : start + chunk].to(device)
             gp = DriftGP(len(rows), smoothness=self.smoothness, lengthscale=lengthscale)
             gp.to(device)
             mean, deviation = _window_scales(Z[rows])
-            velocity, variance, other = _fit_windows(
+            velocity, variance = _fit_windows(
                 gp,
                 TXY[rows],
                 (Z[rows] - mean) / deviation,
@@ -106,7 +104,6 @@ class Drift:
             )
             velocities.append(velocity.cpu())
             variances.append(variance.cpu())
-            others.append(other.cpu())
             # Each count overwrites the last one, so the progress stays on one line.
             print(f"\rFitted {start + len(rows)} of {len(centers)} windows", end="", flush=True)
         print()
@@ -116,12 +113,10 @@ class Drift:
         UV = speed_scale * torch.cat(velocities, dim=0)
         self.velocity_raw = VelocitySample(self.points, UV, self.points.velocity_units)
         self.variance = speed_scale**2 * torch.cat(variances, dim=0)
-        # The parameters besides the velocity, in model units, as `_fit_windows` returns them.
-        self.others = torch.cat(others, dim=0)
 
         unusable = self.variance.isinf().any(dim=-1).sum().item()
         print(f"{unusable} windows have no positive definite Fisher information", flush=True)
-        self.smooth(half_width_length)
+        self.smooth(bandwidth)
 
     def smooth(self, bandwidth):
         """Recompute `velocity` from `velocity_raw` with a Gaussian kernel `bandwidth` wide.
@@ -131,94 +126,11 @@ class Drift:
         an infinite variance or are too far away for the kernel, the velocity is NaN, and
         the number of such centers is printed. `bandwidth` is in the length units.
         """
-        UV = self._smoothed(bandwidth)
-        self.bandwidth = bandwidth
-        self.velocity = self.velocity_raw.replace(self.points, UV)
-        missing = UV.isnan().any(dim=-1).sum().item()
-        print(f"{missing} centers have no velocity after smoothing", flush=True)
-
-    def choose_bandwidth(self, candidates):
-        """Smooth with the candidate bandwidth that predicts the scalar best.
-
-        The scalar at a center s and time t is predicted from the window around s at time
-        t - 1, with the smoothed velocity at (s, t - 2), which comes from the times t - 3,
-        t - 2 and t - 1, so the predicted time is never used. The prediction is the
-        conditional mean under the drift covariance with that velocity and the other
-        parameters of the window fitted at (s, t - 2). This needs at least 4 times. With 5,
-        the winds at time 1 predict time 3 from time 2, and the winds at time 2 predict
-        time 4 from time 3, counting from time 0.
-
-        The error of a candidate is the mean squared prediction error over the centers and
-        times where every candidate has a velocity. Like the fit, it uses the scalar
-        standardized in each window, so it has no units. The error of persistence, which
-        predicts the value at time t - 1, is printed next to it.
-
-        `candidates` are in the length units of the points. Returns a dictionary with the
-        error of each one.
-        """
-        n_times, n_y, n_x = self.scalar.points.grid
-        windows, centers, centers_grid = _window_rows(
-            self.scalar.points.grid,
-            self.half_width,
-            self.center_step,
-        )
-        # The centers at the last time have no later time to predict.
-        n_predicted = (n_times - 3) * centers_grid[1] * centers_grid[2]
-
-        velocities = {}
-        usable = torch.ones(n_predicted, dtype=torch.bool)
-        for bandwidth in candidates:
-            UV = self._smoothed(bandwidth)[:n_predicted]
-            velocities[bandwidth] = UV.double() / self.scaling.speed_scale
-            usable = usable & UV.isfinite().all(dim=-1)
-
-        windows = windows[:n_predicted][usable]
-        centers = centers[:n_predicted][usable]
-        others = self.others[:n_predicted][usable].double()
-        TXY = self.scaling.to_model(self.scalar.points).double()
-        Z = self.scalar.values.double()
-        mean, deviation = _window_scales(Z[windows])
-        # The last third of a window is its last time, t - 1. One time further is t.
-        last = windows[:, -(self.points_per_window // 3) :]
-        previous = centers + n_y * n_x
-        target = centers + 2 * n_y * n_x
-        given = (Z[last] - mean) / deviation
-        truth = (Z[target] - mean[:, 0]) / deviation[:, 0]
-        persistence = (Z[previous] - mean[:, 0]) / deviation[:, 0]
-
-        errors = {}
-        for bandwidth in candidates:
-            velocity = velocities[bandwidth][usable]
-            predictions = []
-            # A few windows at a time, to limit the memory.
-            for rows in torch.arange(len(centers)).split(512):
-                prediction = _predict(
-                    TXY[last[rows]],
-                    given[rows],
-                    TXY[target[rows]],
-                    velocity[rows],
-                    others[rows],
-                    self.smoothness,
-                )
-                predictions.append(prediction)
-            errors[bandwidth] = (torch.cat(predictions) - truth).square().mean().item()
-
-        print(f"Mean squared error of {len(centers)} predictions")
-        for bandwidth, error in errors.items():
-            print(f"  Bandwidth {self._length(bandwidth)}: {error:.4g}")
-        print(f"  Persistence: {(persistence - truth).square().mean().item():.4g}")
-        best = min(errors, key=errors.get)
-        print(f"Chosen bandwidth: {self._length(best)}")
-        self.smooth(best)
-        return errors
-
-    def _smoothed(self, bandwidth):
-        """Return the velocities `(N, 2)` smoothed with a Gaussian kernel, as in `smooth`."""
         grid = self.points.grid
         XY = self.points.XY.unflatten(0, grid)
         x = XY[0, 0, :, 0]
         y = XY[0, :, 0, 1]
-        UV = self.velocity_raw.values.unflatten(0, grid)
+        raw = self.velocity_raw.values.unflatten(0, grid)
         variance = self.variance.unflatten(0, grid)
         # A Gaussian of the distance is a product of one in x and one in y, so the sum over
         # all windows of a time is one matrix product along y and one along x.
@@ -227,13 +139,17 @@ class Drift:
         smoothed = []
         for component in range(2):
             weights = 1 / variance[:, :, :, component]
-            weighted = weights * UV[:, :, :, component]
+            weighted = weights * raw[:, :, :, component]
             numerator = kernel_y @ weighted @ kernel_x
             denominator = kernel_y @ weights @ kernel_x
             average = numerator / denominator
             average[denominator == 0] = float("nan")
             smoothed.append(average)
-        return torch.stack(smoothed, dim=-1).flatten(0, 2)
+        UV = torch.stack(smoothed, dim=-1).flatten(0, 2)
+        self.bandwidth = bandwidth
+        self.velocity = self.velocity_raw.replace(self.points, UV)
+        missing = UV.isnan().any(dim=-1).sum().item()
+        print(f"{missing} centers have no velocity after smoothing", flush=True)
 
     def _length(self, length):
         """Return the text for a length, in km if the points are in meters."""
@@ -323,10 +239,9 @@ def _fit_windows(gp, TXY, Z, max_steps, lr):
     `TXY (n_windows, n_points, 3)` and `Z (n_windows, n_points)` hold every window's
     points.
 
-    Returns the velocities `(n_windows, 2)`, their variances `(n_windows, 2)` from the
-    Fisher information, and the other parameters `(n_windows, 5)`: the lengthscales of
-    time, x and y, the variance and the noise variance. All are in model units. A window
-    whose Fisher information is not positive definite gets an infinite variance.
+    Returns the velocities `(n_windows, 2)` and their variances `(n_windows, 2)` from the
+    Fisher information, in model units. A window whose Fisher information is not positive
+    definite gets an infinite variance.
     """
     mll = gpytorch.mlls.ExactMarginalLogLikelihood(gp.likelihood, gp)
     optimizer = torch.optim.Adam(gp.parameters(), lr=lr)
@@ -344,11 +259,8 @@ def _fit_windows(gp, TXY, Z, max_steps, lr):
 
     with torch.no_grad():
         variance = _velocity_variance(_fisher_information(gp, TXY))
-        lengthscale = gp.covar_module.base_kernel.lengthscale[:, 0, :]
-        outputscale = gp.covar_module.outputscale[:, None]
-        others = torch.cat((lengthscale, outputscale, gp.likelihood.noise), dim=1)
         velocity = gp.velocity[:, 0, :].clone()
-    return velocity, variance, others
+    return velocity, variance
 
 
 def _covariance(TXY, other, velocity, lengthscale, outputscale, smoothness):
@@ -436,28 +348,3 @@ def _velocity_variance(information):
     inverse = torch.cholesky_inverse(factor[usable])
     variance[usable] = inverse.diagonal(dim1=1, dim2=2)[:, :2]
     return variance.float()
-
-
-def _predict(TXY, Z, target, velocity, others, smoothness):
-    """Return the conditional mean `(n_windows,)` of the scalar at one point per window.
-
-    It is the mean at `target (n_windows, 3)` given the values `Z (n_windows, n_points)` at
-    `TXY (n_windows, n_points, 3)`, under the drift covariance with `velocity
-    (n_windows, 2)` and the other parameters `others (n_windows, 5)` of `_fit_windows`.
-    """
-    lengthscale = others[:, :3]
-    outputscale = others[:, 3]
-    noise = others[:, 4]
-    covariance = _covariance(TXY, TXY, velocity, lengthscale, outputscale, smoothness)
-    identity = torch.eye(TXY.shape[1], dtype=TXY.dtype)
-    factor = torch.linalg.cholesky(covariance + noise[:, None, None] * identity)
-    weights = torch.cholesky_solve(Z[:, :, None], factor)
-    cross = _covariance(
-        target[:, None, :],
-        TXY,
-        velocity,
-        lengthscale,
-        outputscale,
-        smoothness,
-    )
-    return (cross @ weights)[:, 0, 0]

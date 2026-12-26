@@ -26,7 +26,6 @@ from pathlib import Path
 
 import matplotlib
 import matplotlib.pyplot as plt
-from matplotlib.lines import Line2D
 
 REPO = Path(__file__).resolve().parents[2]
 RESULTS = REPO / "results" / "hrrr"
@@ -34,7 +33,6 @@ GENERATED = REPO / "paper" / "generated" / "hrrr"
 
 METHODS = (("of", "TV-L1"), ("drift", "Drift"), ("tr", "Transport"))
 METHOD_COLORS = {"of": "#00b894", "drift": "#f47230", "tr": "#257de0"}
-CASE_MARKERS = ["o", "s", "^", "D", "v", "P", "X", "*"]
 NUMBER_WORDS = [
     "zero",
     "one",
@@ -50,7 +48,31 @@ NUMBER_WORDS = [
     "eleven",
     "twelve",
 ]
-ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth"}
+ORDINALS = [
+    "zeroth",
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+    "eleventh",
+    "twelfth",
+]
+# The commands of the drift model's numbers.
+DRIFT_COMMANDS = [
+    "WindowPoints",
+    "WindowWidth",
+    "Stride",
+    "Bandwidth",
+    "CommonDrift",
+    "DriftSlowest",
+    "DriftFastest",
+]
 HEADER = "% Written by examples/hrrr/write.py. Do not edit: run the script again.\n"
 
 
@@ -293,16 +315,7 @@ def numbers(summaries, settings):
     text += _command("LengthscaleRatio", span(ratios, 1))
 
     text += "\n% The comparison with the drift model and optical flow.\n"
-    drift = first["drift_info"]
     common_grid = first["common_grid"]
-    stride = drift["center_step"] * drift["spacing_km"]
-    bandwidths = [f"{value:g}" for value in settings["BANDWIDTHS_KM"]]
-    chosen = [s["drift_info"]["bandwidth_km"] for s in summaries]
-    text += _command("WindowPoints", 2 * drift["half_width"] + 1)
-    text += _command("WindowWidth", f"{2 * drift['half_width'] * drift['spacing_km']:g}")
-    text += _command("Stride", f"{stride:g}")
-    text += _command("Bandwidths", join(bandwidths))
-    text += _command("BandwidthChosen", span(chosen, 0))
     text += _command("MiddleImages", word(common_grid[0]))
     text += _command("CommonGridX", common_grid[2])
     text += _command("CommonGridY", common_grid[1])
@@ -317,17 +330,30 @@ def numbers(summaries, settings):
         "CommonOpticalFlow",
         span([s["common_rmse"]["of"] for s in summaries], 2),
     )
-    text += _command("CommonDrift", span([s["common_rmse"]["drift"] for s in summaries], 2))
     # The slowest and the fastest case, by the RMS of the HRRR wind on the common set.
     by_speed = sorted(summaries, key=_rms_common)
     slowest = by_speed[0]
     fastest = by_speed[-1]
     text += _command("SlowestCase", slowest["phrase"])
     text += _command("FastestCase", fastest["phrase"])
-    text += _command("DriftSlowest", f"{slowest['common_rmse']['drift']:.2f}")
-    text += _command("DriftFastest", f"{fastest['common_rmse']['drift']:.2f}")
     text += _command("TransportSlowest", f"{slowest['common_rmse']['tr']:.2f}")
     text += _command("TransportFastest", f"{fastest['common_rmse']['tr']:.2f}")
+
+    text += "\n% The drift model. In a run without it, each of its numbers is a dash.\n"
+    if "drift_info" not in first:
+        for name in DRIFT_COMMANDS:
+            text += _command(name, "--")
+        return text
+    drift = first["drift_info"]
+    stride = drift["center_step"] * drift["spacing_km"]
+    bandwidths = [s["drift_info"]["bandwidth_km"] for s in summaries]
+    text += _command("WindowPoints", 2 * drift["half_width"] + 1)
+    text += _command("WindowWidth", f"{2 * drift['half_width'] * drift['spacing_km']:g}")
+    text += _command("Stride", f"{stride:g}")
+    text += _command("Bandwidth", span(bandwidths, 0))
+    text += _command("CommonDrift", span([s["common_rmse"]["drift"] for s in summaries], 2))
+    text += _command("DriftSlowest", f"{slowest['common_rmse']['drift']:.2f}")
+    text += _command("DriftFastest", f"{fastest['common_rmse']['drift']:.2f}")
     return text
 
 
@@ -353,7 +379,7 @@ def _tabular(align, head, rows):
 
 
 def cases_table(summaries):
-    """Return the table of the cases: where and when, and the RMS and maximum wind speed.
+    """Return the table of the cases: where and when, and the RMS wind speed.
 
     It has a case and a center column when the cases differ in region, a side column when
     they differ in side, and a level column when they differ in level.
@@ -374,8 +400,8 @@ def cases_table(summaries):
     if not one_level:
         head.append("Level (mb)")
         align += "c"
-    head += ["RMS", "Max"]
-    align += "rr"
+    head.append("RMS")
+    align += "r"
 
     rows = []
     for i, s in enumerate(summaries):
@@ -391,7 +417,7 @@ def cases_table(summaries):
         cells.append(f"{s['first_time']}--{s['last_time']}")
         if not one_level:
             cells.append(f"{s['level']}")
-        cells += [f"{s['rms']:.1f}", f"{s['max']:.1f}"]
+        cells.append(f"{s['rms']:.1f}")
         rows.append(" & ".join(cells) + " \\\\")
     return _tabular(align, head, "\n".join(rows))
 
@@ -446,13 +472,23 @@ def fit_table(summaries):
     return _tabular(align, head, "\n".join(rows))
 
 
+def _methods(summaries):
+    """Return the (key, label) of the methods that were run, in the order of METHODS."""
+    methods = []
+    for method in METHODS:
+        if method[0] in summaries[0]["common_rmse"]:
+            methods.append(method)
+    return methods
+
+
 def compare_table(summaries):
     """Return the table of RMS wind and RMSE on the common set, the lowest RMSE in bold."""
     one_level = _one_level(summaries)
+    methods = _methods(summaries)
     head, align = _first_columns(summaries)
     head.append("RMS")
     align += "c"
-    for _, label in METHODS:
+    for _, label in methods:
         head.append(label)
         align += "c"
 
@@ -463,7 +499,7 @@ def compare_table(summaries):
         if not one_level:
             cells.append(f"{s['level']}")
         cells.append(f"{s['rms_common']:.2f}")
-        for key, _ in METHODS:
+        for key, _ in methods:
             value = f"{s['common_rmse'][key]:.2f}"
             if key == best:
                 value = _bold(value)
@@ -476,7 +512,11 @@ def compare_table(summaries):
 
 
 def figure_rmse_against_rms(summaries, path):
-    """Draw the RMSE on the common set against the RMS wind there, one line per method."""
+    """Draw the RMSE on the common set against the RMS wind there, one line per method.
+
+    Each point is a case.
+    """
+    methods = _methods(summaries)
     # The cases from the slowest wind to the fastest.
     pairs = sorted((s["rms_common"], i) for i, s in enumerate(summaries))
     rms = [value for value, _ in pairs]
@@ -492,62 +532,26 @@ def figure_rmse_against_rms(summaries, path):
     with matplotlib.rc_context(style):
         fig, ax = plt.subplots(figsize=(3.6, 2.75), layout="constrained")
         top = 0.0
-        for key, label in METHODS:
-            color = METHOD_COLORS[key]
+        for key, label in methods:
             values = [summaries[i]["common_rmse"][key] for i in order]
             top = max(top, max(values))
-            ax.plot(rms, values, color=color, lw=1.3, zorder=2)
-            for x, y, i in zip(rms, values, order):
-                ax.plot(
-                    [x],
-                    [y],
-                    marker=CASE_MARKERS[i % len(CASE_MARKERS)],
-                    color=color,
-                    markersize=4.6,
-                    markeredgecolor="white",
-                    markeredgewidth=0.6,
-                    zorder=3,
-                )
+            ax.plot(
+                rms,
+                values,
+                color=METHOD_COLORS[key],
+                lw=1.3,
+                marker="o",
+                markersize=4.6,
+                markeredgecolor="white",
+                markeredgewidth=0.6,
+                label=label,
+            )
         ax.set_xlim(0, max(rms) * 1.08)
-        ax.set_ylim(0, top * 1.6)
+        ax.set_ylim(0, top * 1.4)
         ax.set_xlabel(f"RMS of the HRRR wind ({summaries[0]['wind_units']})")
         ax.set_ylabel(f"RMSE ({summaries[0]['wind_units']})")
         ax.grid(axis="y", color="#e6e6e6", lw=0.6)
-
-        method_handles = []
-        for key, label in METHODS:
-            handle = Line2D([], [], color=METHOD_COLORS[key], lw=1.6, label=label)
-            method_handles.append(handle)
-        case_handles = []
-        for i, s in enumerate(summaries):
-            handle = Line2D(
-                [],
-                [],
-                ls="none",
-                marker=CASE_MARKERS[i % len(CASE_MARKERS)],
-                color="#666666",
-                markersize=4.6,
-                label=s["tag"],
-            )
-            case_handles.append(handle)
-        method_legend = ax.legend(
-            handles=method_handles,
-            frameon=False,
-            loc="upper left",
-            title="Method",
-            title_fontsize=6.5,
-            alignment="left",
-        )
-        ax.add_artist(method_legend)
-        ax.legend(
-            handles=case_handles,
-            frameon=False,
-            loc="upper left",
-            bbox_to_anchor=(0.27, 1.0),
-            title="Case",
-            title_fontsize=6.5,
-            alignment="left",
-        )
+        ax.legend(frameon=False, loc="upper left")
         fig.savefig(path)
         plt.close(fig)
 

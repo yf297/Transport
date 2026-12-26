@@ -71,14 +71,8 @@ def fit_scalar(
                     scheduler.step()
 
                 if log_every and (step % log_every == 0 or step == max_steps):
-                    loss = gp.negative_log_likelihood(
-                        scalar,
-                        batch_size=batch_size,
-                        device=device,
-                    )
                     print(f"Step {step}")
                     _report_rates(optimizer)
-                    print(f"  Negative log likelihood per point: {loss:.4g}")
                     _report_gp(gp, scalar)
                     if reference is not None:
                         _report_error(gp.flow.velocity, reference, device)

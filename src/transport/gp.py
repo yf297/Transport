@@ -144,35 +144,6 @@ class TransportGP(gpytorch.models.ExactGP):
         mll = gpytorch.mlls.ExactMarginalLogLikelihood(self.likelihood, self)
         return -mll(self(TXY), Z)
 
-    def negative_log_likelihood(self, scalar, batch_size=None, device="cpu"):
-        """Return the negative log likelihood per point of a scalar sample.
-
-        None for `batch_size` takes all points at once, which is exact. Otherwise it is
-        the mean over at most five random batches, the same ones in every call.
-        """
-        TXY = self.flow.scaling.to_model(scalar.points).to(device)
-        Z = self.standardize(scalar.values).to(device)
-        if batch_size is None:
-            batch_size = len(Z)
-        generator = torch.Generator()
-        generator.manual_seed(0)
-        rows = torch.randperm(len(Z), generator=generator).to(device)
-        batches = rows.split(batch_size)[:5]
-
-        home = self.likelihood.noise.device
-        self.to(device)
-        self.train()
-        total = 0.0
-        try:
-            with exact(), torch.no_grad():
-                for batch in batches:
-                    loss = self.loss(TXY[batch], Z[batch])
-                    total = total + loss.item()
-        finally:
-            # The GP goes back to where it was, even when the computation fails.
-            self.to(home)
-        return total / len(batches)
-
 
 class SpatialFactor(torch.nn.Module):
     """A positive factor that varies smoothly with the position at time zero.

@@ -1,7 +1,8 @@
 """Fit the HRRR cases, save their results and write them into the paper.
 
-    python examples/hrrr/run.py           fit the cases
-    python examples/hrrr/run.py --look    look at the cases without fitting them
+    python examples/hrrr/run.py               fit the cases
+    python examples/hrrr/run.py --no-drift    fit the cases, without the drift model
+    python examples/hrrr/run.py --look        look at the cases without fitting them
 
 The cases and every setting are in settings.py. The results go to results/hrrr, and
 `write.py` then writes the numbers, tables and figures of the paper's HRRR section from
@@ -11,6 +12,9 @@ With --look nothing is fit, which takes seconds. It prints the RMS and the maxim
 case's wind, and writes only the figure of the cases and the table of the cases into the
 paper, so that a day can be judged before it is fit. The rest of the section keeps the
 last fit until the next run.
+
+With --no-drift the drift model is left out, so the comparison is between optical flow and
+the transport model, wherever optical flow has an estimate.
 """
 
 import argparse
@@ -85,7 +89,7 @@ def fit_transport(scalar, wind):
 
 
 def fit_drift(scalar):
-    """Fit the drift model to one case, and choose its bandwidth.
+    """Fit the drift model to one case.
 
     Return (velocity, info): the smoothed velocities at the window centers, and the window
     sizes and the bandwidth the paper uses.
@@ -97,11 +101,11 @@ def fit_drift(scalar):
         smoothness=settings.DRIFT["smoothness"],
     )
     drift.fit(
+        bandwidth=settings.DRIFT["bandwidth_km"] * KM,
         max_steps=settings.DRIFT["max_steps"],
         chunk=settings.DRIFT["chunk"],
         device=settings.DEVICE,
     )
-    drift.choose_bandwidth([value * KM for value in settings.BANDWIDTHS_KM])
     info = {
         "half_width": drift.half_width,
         "spacing_km": drift.spacing / KM,
@@ -143,10 +147,11 @@ def load_case(case):
     }
 
 
-def fit_case(data):
-    """Fit the transport model and both baselines to one loaded case.
+def fit_case(data, with_drift):
+    """Fit the transport model and the baselines to one loaded case.
 
-    Return the case with the three estimates and the fitted values added to it.
+    The drift model is fit only if `with_drift`. Return the case with the estimates and
+    the fitted values added to it.
     """
     name = data["key"]
     scalar = data["scalar"]
@@ -155,17 +160,17 @@ def fit_case(data):
     print(f"{name}: transport model", flush=True)
     estimate, model = fit_transport(scalar, wind)
 
-    print(f"{name}: drift model", flush=True)
-    drift, drift_info = fit_drift(scalar)
-
     optical_flow = transport.OpticalFlow(scalar, **settings.OPTICAL_FLOW)
     optical_flow.fit()
 
     data["estimate"] = estimate
     data["model"] = model
-    data["drift"] = drift
-    data["drift_info"] = drift_info
     data["optical_flow"] = optical_flow.velocity
+    if with_drift:
+        print(f"{name}: drift model", flush=True)
+        drift, drift_info = fit_drift(scalar)
+        data["drift"] = drift
+        data["drift_info"] = drift_info
     return data
 
 
@@ -201,7 +206,6 @@ def describe(data):
         "scalar_units": data["scalar"].units,
         "wind_units": wind.units,
         "rms": float(np.sqrt((speed**2).mean())),
-        "max": float(speed.max()),
     }
 
 
@@ -211,14 +215,19 @@ def summarize(result):
     truth = wind.values.numpy()
     error = result["estimate"].at(wind.points).values.numpy() - truth
 
-    # The common set: the window centers of the drift model, where every method has an estimate.
-    common = result["drift"].points
+    # The common set, where every method has an estimate: the window centers of the drift
+    # model, or without it the points of optical flow.
+    with_drift = "drift" in result
+    common = result["optical_flow"].points
+    if with_drift:
+        common = result["drift"].points
     truth_common = wind.at(common).values.numpy()
     error_common = {
         "tr": result["estimate"].at(common).values.numpy() - truth_common,
-        "drift": result["drift"].values.numpy() - truth_common,
         "of": result["optical_flow"].at(common).values.numpy() - truth_common,
     }
+    if with_drift:
+        error_common["drift"] = result["drift"].values.numpy() - truth_common
     common_rmse = {}
     for key, values in error_common.items():
         common_rmse[key] = _rmse(values)
@@ -232,7 +241,8 @@ def summarize(result):
     summary["lengthscale_range_km"] = model["lengthscale_range_km"]
     summary["noise_variance"] = model["noise_variance"]
     summary["model"] = model
-    summary["drift_info"] = result["drift_info"]
+    if with_drift:
+        summary["drift_info"] = result["drift_info"]
     summary["common_grid"] = list(common.grid)
     summary["n_common"] = len(truth_common)
     summary["rms_common"] = _rmse(truth_common)
@@ -300,15 +310,18 @@ def figure_cases(summaries, fields, path):
             wind_axes = np.array([[ax]])
             slot = plot._key_slot(fig, wind_axes, [None])
             keys.append((slot, wind_axes, wind, extent, high))
-            # The case's name, in bold, left of the row's y labels.
+            # The case's name, in bold, left of the row's y labels. It goes on two lines,
+            # because on one line it is longer than the row is tall and the layout fails.
+            label = labels[row].replace(", ", "\n")
             axes[row, 0].text(
-                -0.42,
+                -0.5,
                 0.5,
-                labels[row],
+                label,
                 transform=axes[row, 0].transAxes,
                 rotation=90,
                 ha="center",
                 va="center",
+                multialignment="center",
                 fontweight="semibold",
             )
         # Labels only on the outer edges.
@@ -327,8 +340,11 @@ def figure_cases(summaries, fields, path):
 # ----------------------------------------------------------------------------- run
 
 
-def run():
-    """Fit every case, save the results and the figures, and write them into the paper."""
+def run(with_drift):
+    """Fit every case, save the results and the figures, and write them into the paper.
+
+    The drift model is fit only if `with_drift`.
+    """
     # Checked before any case is fit, so a wrong position does not cost a whole run.
     for position in settings.FIGURE_CASES:
         if not 0 <= position < len(settings.CASES):
@@ -341,7 +357,7 @@ def run():
     fields = []
     for position, case in enumerate(settings.CASES):
         data = load_case(case)
-        result = fit_case(data)
+        result = fit_case(data, with_drift)
         summaries.append(summarize(result))
         fields.append((result["scalar"], result["wind"]))
         if position == settings.FIGURE_CASES[0]:
@@ -354,7 +370,6 @@ def run():
             "HOURS": settings.HOURS,
             "FACTOR": settings.FACTOR,
             "FIT": settings.FIT,
-            "BANDWIDTHS_KM": settings.BANDWIDTHS_KM,
             "FIGURE_CASES": settings.FIGURE_CASES,
         },
         "cases": summaries,
@@ -388,8 +403,9 @@ def look():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Fit the HRRR cases for the paper.")
     parser.add_argument("--look", action="store_true", help="look at the cases without fitting")
+    parser.add_argument("--no-drift", action="store_true", help="leave out the drift model")
     arguments = parser.parse_args()
     if arguments.look:
         look()
     else:
-        run()
+        run(with_drift=not arguments.no_drift)

@@ -1,4 +1,4 @@
-"""Tests of the variances, the smoothing and the bandwidth of the drift model."""
+"""Tests of the variances and the smoothing of the drift model."""
 
 import contextlib
 import io
@@ -12,10 +12,10 @@ from transport.drift import DriftGP, _covariance, _fisher_information, _velocity
 from transport.gp import _matern
 
 
-def small_drift(n_times=5):
+def small_drift():
     """Return a drift model, not fitted, of a pattern that moves by (0.6, -0.4) per time."""
     points = transport.Points.from_grid(
-        torch.arange(n_times, dtype=torch.float32),
+        torch.arange(5, dtype=torch.float32),
         torch.arange(9, dtype=torch.float32),
         torch.arange(8, dtype=torch.float32),
     )
@@ -25,14 +25,6 @@ def small_drift(n_times=5):
     scalar = transport.ScalarSample(points, values, None)
     with contextlib.redirect_stdout(io.StringIO()):
         return transport.Drift(scalar, window_length=2, stride=1)
-
-
-def fitted_drift(n_times=5):
-    """Return the same drift model after a short fit."""
-    drift = small_drift(n_times)
-    with contextlib.redirect_stdout(io.StringIO()):
-        drift.fit(max_steps=40)
-    return drift
 
 
 def random_gp(n_windows, n_points):
@@ -171,65 +163,6 @@ class SmoothTest(unittest.TestCase):
         velocity = self.drift.velocity.values
         self.assertTrue(velocity[: n_y * n_x].isnan().all())
         self.assertTrue(velocity[n_y * n_x :].isfinite().all())
-
-
-class ChooseBandwidthTest(unittest.TestCase):
-    """Check the choice of the bandwidth by prediction."""
-
-    def test_errors(self):
-        """The errors match predictions made one center at a time, and the best one is set."""
-        drift = fitted_drift()
-        candidates = [0.5, 1.0, 3.0]
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            errors = drift.choose_bandwidth(candidates)
-        self.assertEqual(list(errors), candidates)
-
-        TXY = drift.scalar.points.TXY.double()
-        Z = drift.scalar.values.double()
-        T, X, Y = TXY.T
-        scaling = drift.scaling
-        persistence = []
-        for bandwidth in candidates:
-            squares = []
-            persistence = []
-            for row, center in enumerate(drift.points.TXY.double()):
-                t, x, y = center.tolist()
-                # The winds at time 3 would predict time 5, which does not exist.
-                if t > 2:
-                    continue
-                near = ((X - x).abs() < 1.5) & ((Y - y).abs() < 1.5)
-                window = near & ((T - t).abs() < 1.5)
-                mean = Z[window].mean()
-                deviation = Z[window].std()
-                here = (X == x) & (Y == y)
-                given = (Z[near & (T == t + 1)] - mean) / deviation
-                before = (Z[here & (T == t + 1)] - mean) / deviation
-                truth = (Z[here & (T == t + 2)] - mean) / deviation
-                persistence.append((before - truth).square())
-
-                # The joint covariance of the predicted point, first, and the given ones.
-                inputs = torch.cat((TXY[here & (T == t + 2)], TXY[near & (T == t + 1)]))
-                velocity = drift._smoothed(bandwidth)[row].double()
-                inputs[:, 1:] = inputs[:, 1:] - inputs[:, :1] * velocity
-                others = drift.others[row].double()
-                units = [scaling.time_scale, scaling.length_scale, scaling.length_scale]
-                inputs = inputs / (others[:3] * torch.tensor(units).double())
-                joint = others[3] * _matern(torch.cdist(inputs, inputs), 1.5)
-                noisy = joint[1:, 1:] + others[4] * torch.eye(9, dtype=joint.dtype)
-                prediction = joint[:1, 1:] @ torch.linalg.solve(noisy, given)
-                squares.append((prediction - truth).square())
-            # 2 predicted times of 6 x 7 centers.
-            self.assertEqual(len(squares), 84)
-            expected = torch.cat(squares).mean().item()
-            self.assertAlmostEqual(errors[bandwidth], expected, delta=1e-4 * expected)
-
-        error = torch.cat(persistence).mean().item()
-        self.assertIn(f"Persistence: {error:.4g}", output.getvalue())
-        self.assertLess(min(errors.values()), error)
-        best = min(errors, key=errors.get)
-        self.assertEqual(drift.bandwidth, best)
-        self.assertTrue(torch.equal(drift.velocity.values, drift._smoothed(best)))
 
 
 if __name__ == "__main__":
