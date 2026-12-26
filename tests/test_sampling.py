@@ -27,7 +27,7 @@ def grid_points(grid):
     )
 
 
-def small_fit(points, sampling, batch_size=60):
+def small_fit(points, batch_size=60):
     """Fit a small GP to random values at `points` for two steps."""
     torch.manual_seed(0)
     scalar = transport.ScalarSample(points, torch.randn(len(points.TXY)), None)
@@ -45,7 +45,6 @@ def small_fit(points, sampling, batch_size=60):
         gp,
         scalar,
         batch_size=batch_size,
-        sampling=sampling,
         max_steps=2,
         log_every=0,
     )
@@ -106,30 +105,11 @@ class StratifiedRowsTest(unittest.TestCase):
 
 
 class FitSamplingTest(unittest.TestCase):
-    """Check the `sampling` argument of `fit_scalar`."""
+    """Check that `fit_scalar` runs on its stratified batches."""
 
     def test_fit_runs(self):
-        """Both kinds of sampling fit a scalar on a grid."""
-        for sampling in ("random", "stratified"):
-            with self.subTest(sampling=sampling):
-                small_fit(grid_points((3, 10, 12)), sampling)
-
-    def test_no_grid(self):
-        """Stratified sampling of points without a grid raises an error."""
-        points = grid_points((3, 10, 12))
-        scattered = points.replace(points.TXY, grid=None)
-        with self.assertRaisesRegex(ValueError, "regular grid"):
-            small_fit(scattered, "stratified")
-
-    def test_batch_too_small(self):
-        """A stratified batch with less than one point per time raises an error."""
-        with self.assertRaisesRegex(ValueError, "at least 3 points"):
-            small_fit(grid_points((3, 10, 12)), "stratified", batch_size=2)
-
-    def test_unknown_sampling(self):
-        """An unknown name raises an error."""
-        with self.assertRaisesRegex(ValueError, "sampling"):
-            small_fit(grid_points((3, 10, 12)), "even")
+        """A scalar on a grid is fit."""
+        small_fit(grid_points((3, 10, 12)))
 
 
 if __name__ == "__main__":

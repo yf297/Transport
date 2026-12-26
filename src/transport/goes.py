@@ -90,11 +90,6 @@ def load(date, hours, band, center, side, every=6):
     top = center_y + half
     # The y coordinates run from top to bottom.
     ds = ds.sel(x=slice(left, right), y=slice(top, bottom))
-    if ds.sizes["x"] == 0 or ds.sizes["y"] == 0:
-        raise ValueError(
-            f"The square around {center} misses the GOES image. "
-            "The center is (longitude, latitude)."
-        )
     x = _tensor(ds.x.values)
     y = _tensor(ds.y.values)
     points = Points.from_grid(

@@ -114,8 +114,6 @@ class Points:
 
     def grid_subsample(self, factor):
         """Keep every `factor`-th grid point along x and y."""
-        if self.grid is None:
-            raise ValueError("Grid subsampling requires regular-grid points.")
         TXY = self.TXY.unflatten(0, self.grid)[:, ::factor, ::factor]
         grid = tuple(TXY.shape[:3])
         return self.replace(TXY.flatten(0, 2), grid)
@@ -144,8 +142,6 @@ class Sample:
 
     def __sub__(self, other):
         """Subtract the other sample's values at this sample's points."""
-        if self.units != other.units:
-            raise ValueError(f"The units differ: {self.units} and {other.units}.")
         difference = self.values - other.at(self.points).values
         return self.replace(self.points, difference)
 

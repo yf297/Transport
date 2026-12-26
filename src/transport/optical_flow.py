@@ -22,12 +22,6 @@ class OpticalFlow:
     """
 
     def __init__(self, scalar, attachment=15):
-        if scalar.values.isnan().any():
-            raise ValueError("The scalar contains NaN values.")
-        if scalar.points.grid is None:
-            raise ValueError("The scalar must be on a regular grid to be used as images.")
-        if scalar.points.grid[0] < 2:
-            raise ValueError("The scalar must have at least two times.")
         self.scalar = scalar
         self.attachment = attachment
 

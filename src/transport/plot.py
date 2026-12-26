@@ -83,8 +83,6 @@ def samples(*shown, times=(0, -1), titles=None, extent=None, across="times", str
     every sample must have those times. `extent` fixes the region (left, right, bottom,
     top), which otherwise covers every sample.
     """
-    if across not in ("times", "samples"):
-        raise ValueError(f'`across` must be "times" or "samples", not {across!r}.')
     if extent is None:
         extent = _extent(shown)
     if isinstance(times, int):
@@ -144,8 +142,6 @@ def errors(reference, *estimates, names):
     all times. A block or a tile where an estimate has no points stays empty, and points
     where an estimate is not finite are left out.
     """
-    if len(names) != len(estimates):
-        raise ValueError("There must be one name for each estimate.")
     times = reference.points.T.unique()
     extent = _extent((reference,))
     left, right, bottom, top = extent
@@ -436,16 +432,12 @@ def _extent(shown):
 def _frame(sample, time):
     """Return the positions `(n, 2)` and the values of the sample at `time`."""
     inside = sample.points.T == time
-    if not inside.any():
-        raise ValueError(f"A sample has no points at {sample.points.time_label(time)}.")
     return sample.points.XY[inside].numpy(), sample.values[inside].numpy()
 
 
 def _draw_scalar(ax, scalar, time, scale):
     """Draw a gridded scalar sample at `time` as an image and return it."""
     grid = scalar.points.grid
-    if grid is None:
-        raise ValueError("A scalar sample must be on a regular grid to be drawn as an image.")
     XY, values = _frame(scalar, time)
     n_y = grid[1]
     n_x = grid[2]

@@ -1,7 +1,7 @@
 """Fit of a transport GP to a scalar sample.
 
-The fit takes `max_steps` steps of Adam on batches of points, drawn anew at every step,
-and step 0 only reports the starting values. Every learning rate starts at its largest
+The fit takes `max_steps` steps of Adam on stratified batches of points, drawn anew at
+every step, and step 0 only reports the starting values. Every learning rate starts at its largest
 value and falls in a straight line, which is a polynomial decay of power 1, to reach zero
 after the last step.
 """
@@ -20,7 +20,6 @@ def fit_scalar(
     reference=None,
     batch_size=None,
     batches_per_step=1,
-    sampling="random",
     max_steps=100,
     lr_flow=0.004,
     lr_covariance=0.01,
@@ -30,26 +29,19 @@ def fit_scalar(
 ):
     """Fit the flow and the covariance of `gp` to a scalar by maximum likelihood.
 
-    Each step averages the gradient over `batches_per_step` batches of `batch_size` points,
-    where None takes all of them. With `sampling` "random" they are any points. With
-    "stratified" they come from a regular grid, spread evenly in space, with the same
-    positions at every time. The velocity sample `reference` is only compared with the
-    estimate in the report, every `log_every` steps.
+    The scalar must be on a regular grid. Each step averages the gradient over
+    `batches_per_step` batches of `batch_size` points, where None takes all of them. A batch
+    is stratified: its pixels are spread evenly in space, and each is taken at every time.
+    The velocity sample `reference` is only compared with the estimate in the report, every
+    `log_every` steps.
     """
-    if sampling not in ("random", "stratified"):
-        raise ValueError(f'The sampling must be "random" or "stratified", not {sampling!r}.')
-    if sampling == "stratified" and scalar.points.grid is None:
-        raise ValueError("Stratified sampling needs a scalar on a regular grid.")
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
     if batch_size is None:
         batch_size = len(Z)
-    if sampling == "stratified":
-        n_times, n_y, n_x = scalar.points.grid
-        # Every pixel is taken at all times, so this rounds the batch down to whole pixels.
-        n_pixels = min(batch_size // n_times, n_y * n_x)
-        if n_pixels == 0:
-            raise ValueError(f"A stratified batch needs at least {n_times} points, one per time.")
+    n_times, n_y, n_x = scalar.points.grid
+    # Every pixel is taken at all times, so this rounds the batch down to whole pixels.
+    n_pixels = min(batch_size // n_times, n_y * n_x)
 
     gp.to(device)
     gp.train()
@@ -67,15 +59,12 @@ def fit_scalar(
                 if step > 0:
                     optimizer.zero_grad()
                     for batch in range(batches_per_step):
-                        if sampling == "stratified":
-                            rows = _stratified_rows(
-                                scalar.points.grid,
-                                n_pixels,
-                                torch.default_generator,
-                            )
-                            rows = rows.to(device)
-                        else:
-                            rows = torch.randperm(len(Z), device=device)[:batch_size]
+                        rows = _stratified_rows(
+                            scalar.points.grid,
+                            n_pixels,
+                            torch.default_generator,
+                        )
+                        rows = rows.to(device)
                         loss = gp.loss(TXY[rows], Z[rows]) / batches_per_step
                         loss.backward()
                     optimizer.step()

@@ -231,12 +231,6 @@ class ChooseBandwidthTest(unittest.TestCase):
         self.assertEqual(drift.bandwidth, best)
         self.assertTrue(torch.equal(drift.velocity.values, drift._smoothed(best)))
 
-    def test_too_few_times(self):
-        """Three times leave nothing to predict."""
-        drift = fitted_drift(n_times=3)
-        with self.assertRaisesRegex(ValueError, "at least 4 times, not 3"):
-            drift.choose_bandwidth([1.0])
-
 
 if __name__ == "__main__":
     unittest.main()

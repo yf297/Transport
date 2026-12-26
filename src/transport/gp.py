@@ -54,8 +54,6 @@ class TransportGP(gpytorch.models.ExactGP):
             min_time = _MIN_TIME_LENGTHSCALE / flow.scaling.time_scale
         time_start = time_lengthscale / flow.scaling.time_scale
         position_start = lengthscale / flow.scaling.length_scale
-        if time_start <= min_time:
-            raise ValueError("The time lengthscale starts at or below the smallest one allowed.")
         # This kernel only holds the lengthscales of time and space, in this order, and
         # `_covariance` computes with them.
         smallest = torch.tensor([min_time, 0.0])

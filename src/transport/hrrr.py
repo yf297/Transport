@@ -43,8 +43,6 @@ def load(date, hours, level, center, side, factor=1, variable="dewpoint"):
     The scalar is chosen by `variable`: "dewpoint" is the dew point, and "water_vapor"
     is the specific humidity in grams of water vapor per kilogram of air.
     """
-    if variable not in _SCALARS:
-        raise ValueError(f"variable must be one of {list(_SCALARS)}, not {variable!r}.")
     file_name, dataset_name = _SCALARS[variable]
 
     # The pressure-level product includes both scalars and the wind at each level.
@@ -75,10 +73,6 @@ def load(date, hours, level, center, side, factor=1, variable="dewpoint"):
         x=slice(center_x - half, center_x + half),
         y=slice(center_y + half, center_y - half),
     )
-    if ds.sizes["x"] == 0 or ds.sizes["y"] == 0:
-        raise ValueError(
-            f"The square around {center} misses the HRRR grid. The center is (longitude, latitude)."
-        )
     ds = ds.isel(x=slice(None, None, factor), y=slice(None, None, factor))
 
     T = torch.arange(hours + 1, dtype=torch.float32) * HOUR

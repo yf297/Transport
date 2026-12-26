@@ -37,18 +37,12 @@ class Drift:
     """
 
     def __init__(self, scalar, window_length, stride, smoothness=1.5):
-        if scalar.values.isnan().any():
-            raise ValueError("The scalar contains NaN values.")
-        if scalar.points.grid is None:
-            raise ValueError("The scalar must be on a regular grid to cut windows from it.")
         self.scalar = scalar
         self.smoothness = smoothness
         # Neighboring rows are neighbors along x.
         self.spacing = (scalar.points.XY[1, 0] - scalar.points.XY[0, 0]).abs().item()
         # The number of grid steps from the center of a window to its edge.
         half_width = round(window_length / (2 * self.spacing))
-        if half_width < 1:
-            raise ValueError("The window is too short to reach the grid points next to its center.")
         self.half_width = half_width
         # The number of grid steps from one center to the next.
         self.center_step = max(1, round(stride / self.spacing))
@@ -60,8 +54,6 @@ class Drift:
         centers_t = n_times - 2
         centers_y = len(range(half_width, n_y - half_width, self.center_step))
         centers_x = len(range(half_width, n_x - half_width, self.center_step))
-        if centers_t < 1 or centers_y < 1 or centers_x < 1:
-            raise ValueError("The grid is too small to hold one full window.")
         self.points_per_window = 3 * side**2
         self.n_windows = centers_t * centers_y * centers_x
 
@@ -165,8 +157,6 @@ class Drift:
         error of each one.
         """
         n_times, n_y, n_x = self.scalar.points.grid
-        if n_times < 4:
-            raise ValueError(f"Choosing a bandwidth needs at least 4 times, not {n_times}.")
         windows, centers, centers_grid = _window_rows(
             self.scalar.points.grid,
             self.half_width,
@@ -181,8 +171,6 @@ class Drift:
             UV = self._smoothed(bandwidth)[:n_predicted]
             velocities[bandwidth] = UV.double() / self.scaling.speed_scale
             usable = usable & UV.isfinite().all(dim=-1)
-        if not usable.any():
-            raise ValueError("No center has a smoothed velocity for every candidate.")
 
         windows = windows[:n_predicted][usable]
         centers = centers[:n_predicted][usable]

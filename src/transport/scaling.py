@@ -27,10 +27,6 @@ class Scaling:
 
     def to_model(self, points):
         """Return the `TXY (N, 3)` of `points` in model units."""
-        same_time = points.time_units == self.time_units
-        same_length = points.length_units == self.length_units
-        if not (same_time and same_length):
-            raise ValueError("The points are not in the units of the scaling.")
         T = (points.T - self.start) / self.time_scale
         XY = (points.XY - self.center) / self.length_scale
         return torch.cat((T[:, None], XY), dim=-1)

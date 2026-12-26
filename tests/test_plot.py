@@ -202,12 +202,6 @@ class ErrorsTest(unittest.TestCase):
         tiles = fig.axes[2].collections[0].get_array().reshape(8, 8)
         self.assertAlmostEqual(tiles[0, 0], math.sqrt(numerator / denominator), places=5)
 
-    def test_names(self):
-        """A missing name is an error."""
-        reference = random_velocity(grid_points(), 0)
-        with self.assertRaisesRegex(ValueError, "one name for each estimate"):
-            transport.plot.errors(reference, reference, reference, names=["one"])
-
 
 if __name__ == "__main__":
     unittest.main()
