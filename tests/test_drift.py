@@ -47,7 +47,6 @@ class FisherInformationTest(unittest.TestCase):
             expected = gp.forward(TXY).covariance_matrix
             covariance = _covariance(
                 TXY,
-                TXY,
                 gp.velocity[:, 0, :],
                 gp.shear[:, 0, 0],
                 gp.covar_module.base_kernel.lengthscale[:, 0, :],
@@ -100,7 +99,6 @@ class FisherInformationTest(unittest.TestCase):
 
             # The same covariance as the one that is fitted.
             fitted = _covariance(
-                TXY[window : window + 1],
                 TXY[window : window + 1],
                 gp.velocity[window : window + 1, 0, :],
                 gp.shear[window : window + 1, 0, 0],
