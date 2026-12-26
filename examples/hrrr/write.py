@@ -306,13 +306,11 @@ def numbers(summaries, settings):
     text += _command("BatchLocations", f"{fit['batch_size'] // n_images:,}")
 
     text += "\n% The fits of the transport model.\n"
-    ratios = [s["lengthscale_range_km"][1] / s["lengthscale_range_km"][0] for s in summaries]
     text += _command("Rmse", span([s["rmse"] for s in summaries], 1))
     text += _command(
         "TimeLengthscale",
         span([s["time_lengthscale_hours"] for s in summaries], 1),
     )
-    text += _command("LengthscaleRatio", span(ratios, 1))
 
     text += "\n% The comparison with the drift model and optical flow.\n"
     common_grid = first["common_grid"]
@@ -446,13 +444,11 @@ def fit_table(summaries):
     head += [
         "$\\hat\\sigma^2$",
         "$\\hat l_0$",
-        "$\\hat l_1$",
-        "$\\hat\\ell$",
         "$\\hat\\tau^2$",
         "RMS",
         "RMSE",
     ]
-    align += "ccccccc"
+    align += "ccccc"
 
     rows = []
     for i, s in enumerate(summaries):
@@ -462,8 +458,6 @@ def fit_table(summaries):
         cells += [
             physical(s["sigma"] ** 2),
             f"{s['time_lengthscale_hours']:.1f}",
-            f"{s['lengthscale_km']:.0f}",
-            f"{s['lengthscale_range_km'][0]:.0f}--{s['lengthscale_range_km'][1]:.0f}",
             physical(s["noise_variance"]),
             f"{s['rms']:.2f}",
             f"{s['rmse']:.2f}",

@@ -70,14 +70,11 @@ def fit_transport(scalar, wind):
 
     first_block = flow.blocks[0]
     linear_layers = [layer for layer in first_block if isinstance(layer, torch.nn.Linear)]
-    lengthscale = gp.matern.lengthscale[0, 1].item() * flow.scaling.length_scale
     model = {
         "variance": float(gp.variance),
         "time_lengthscale_hours": gp.time_lengthscale / HOUR,
-        "lengthscale_km": lengthscale / KM,
-        "lengthscale_range_km": [value / KM for value in gp.lengthscale_range],
         "noise_variance": float(gp.noise_variance),
-        "smoothness": float(gp.matern.nu),
+        "smoothness": settings.MODEL["smoothness"],
         "lengthscale_per_side": settings.MODEL["lengthscale_per_side"],
         "min_time_lengthscale_hours": transport.gp._MIN_TIME_LENGTHSCALE / HOUR,
         "n_blocks": len(flow.blocks),
@@ -237,8 +234,6 @@ def summarize(result):
     summary["rmse"] = _rmse(error)
     summary["sigma"] = model["variance"] ** 0.5
     summary["time_lengthscale_hours"] = model["time_lengthscale_hours"]
-    summary["lengthscale_km"] = model["lengthscale_km"]
-    summary["lengthscale_range_km"] = model["lengthscale_range_km"]
     summary["noise_variance"] = model["noise_variance"]
     summary["model"] = model
     if with_drift:
