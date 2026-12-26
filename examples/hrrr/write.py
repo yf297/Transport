@@ -191,8 +191,8 @@ def label_cases(summaries):
     `label` is its first cell in a table: the place when the cases are in different regions
     (its coordinates when it has no place), else its date. `phrase` follows "the case" in
     the text: "over Michigan", or "of 18 September 2024" in one region, with the level when
-    the levels differ. `tag` names it in a figure: the label, with the level when they
-    differ. Cases that would get the same name also get their date or first time.
+    the levels differ. `tag` names it in a figure: the label with the level. Cases that
+    would get the same name also get their date or first time.
     """
     several_levels = len({s["level"] for s in summaries}) > 1
     several_regions = not _one_region(summaries)
@@ -211,9 +211,8 @@ def label_cases(summaries):
     _tell_apart(summaries, several_levels, "date")
     _tell_apart(summaries, several_levels, "time")
     for s in summaries:
-        s["tag"] = s["label"]
+        s["tag"] = f"{s['label']}, {s['level']} mb"
         if several_levels:
-            s["tag"] += f", {s['level']} mb"
             s["phrase"] += f" at {s['level']}mb"
 
 

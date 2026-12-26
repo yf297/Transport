@@ -17,12 +17,12 @@ VARIABLE = "dewpoint"
 # for its coordinates), `center` is (longitude, latitude), `date` the first time in UTC and
 # `level` the pressure level in mb. A case can also set its own "side" in km.
 CASES = [
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 300},
-    #{"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 500},
-    #{"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20 06:00", "level": 300},
-    #{"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20 06:00", "level": 500},
-    #{"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22 06:00", "level": 300},
-    #{"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22 06:00", "level": 500},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 350},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 500},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20 06:00", "level": 350},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20 06:00", "level": 500},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22 06:00", "level": 350},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22 06:00", "level": 500},
 ]
 # Positions in CASES of the cases drawn in Figures 1 and 2.
 #FIGURE_CASES = [0, 1, 2]
