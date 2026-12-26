@@ -19,7 +19,6 @@ def fit_scalar(
     scalar,
     reference=None,
     batch_size=None,
-    batches_per_step=1,
     max_steps=100,
     lr_flow=0.004,
     lr_covariance=0.01,
@@ -29,9 +28,9 @@ def fit_scalar(
 ):
     """Fit the flow and the covariance of `gp` to a scalar by maximum likelihood.
 
-    The scalar must be on a regular grid. Each step averages the gradient over
-    `batches_per_step` batches of `batch_size` points, where None takes all of them. A batch
-    is stratified: its pixels are spread evenly in space, and each is taken at every time.
+    The scalar must be on a regular grid. Each step uses one batch of `batch_size` points,
+    where None takes all of them. A batch is stratified: its pixels are spread evenly in
+    space, and each is taken at every time.
     The velocity sample `reference` is only compared with the estimate in the report, every
     `log_every` steps.
     """
@@ -57,16 +56,11 @@ def fit_scalar(
         with exact():
             for step in range(max_steps + 1):
                 if step > 0:
+                    rows = _stratified_rows(scalar.points.grid, n_pixels, torch.default_generator)
+                    rows = rows.to(device)
                     optimizer.zero_grad()
-                    for batch in range(batches_per_step):
-                        rows = _stratified_rows(
-                            scalar.points.grid,
-                            n_pixels,
-                            torch.default_generator,
-                        )
-                        rows = rows.to(device)
-                        loss = gp.loss(TXY[rows], Z[rows]) / batches_per_step
-                        loss.backward()
+                    loss = gp.loss(TXY[rows], Z[rows])
+                    loss.backward()
                     optimizer.step()
                     scheduler.step()
 

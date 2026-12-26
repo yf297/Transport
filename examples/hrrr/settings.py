@@ -40,7 +40,6 @@ MODEL = {
 }
 FIT = {
     "batch_size": 3000,
-    "batches_per_step": 1,
     "max_steps": 600,
     "lr_flow": 0.004,
     "lr_covariance": 0.02,
