@@ -7,13 +7,13 @@ figures of the paper's HRRR section follow.
 # Side of each square region, in km.
 SIDE = 420
 # Pressure level of every case, in mb.
-LEVEL = 400
+LEVEL = 350
 # Hour of the first image of every case, in UTC.
-START_HOUR = 12
+START_HOUR = 4
 # Hours after the first image.
 HOURS = 4
 # Keep every FACTOR-th point of HRRR's 3 km grid.
-FACTOR = 5
+FACTOR = 3
 # The scalar: "water_vapor" or "dewpoint".
 VARIABLE = "water_vapor"
 
@@ -41,7 +41,7 @@ MODEL = {
     "lengthscale_per_side": 5,
 }
 FIT = {
-    "batch_size": 3000,
+    "batch_size": 4096,
     "max_steps": 600,
     "lr_flow": 0.004,
     "lr_covariance": 0.02,
@@ -59,5 +59,5 @@ DRIFT = {
 }
 # TV-L1 is fit with each of these weights of matching the images, and the one with the
 # lowest RMSE on the common set is kept for each case.
-OPTICAL_FLOW = {"attachments": [10, 15, 25, 40, 60]}
+OPTICAL_FLOW = {"attachments": [5, 10, 15, 25, 30, 40, 60, 80]}
 DEVICE = "cuda"
