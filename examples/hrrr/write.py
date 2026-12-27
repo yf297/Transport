@@ -39,6 +39,12 @@ REPO = Path(__file__).resolve().parents[2]
 RESULTS = REPO / "results" / "hrrr"
 GENERATED = REPO / "paper" / "generated" / "hrrr"
 
+# The name of each scalar in the text: in short, and in full where the text introduces it.
+SCALAR_NAMES = {"water_vapor": "water vapor", "dewpoint": "dew point"}
+SCALAR_FULL_NAMES = {
+    "water_vapor": "water vapor (specific humidity)",
+    "dewpoint": "dew point temperature",
+}
 METHODS = (("of", "TV-L1"), ("drift", "Drift"), ("tr", "Transport"))
 METHOD_COLORS = {"of": "#00b894", "drift": "#f47230", "tr": "#257de0"}
 NUMBER_WORDS = [
@@ -254,6 +260,9 @@ def numbers(summaries, settings):
     # The center of the first case, which the prose gives when the cases share a region.
     text += _command("Center", degrees(first["center"]))
     text += _command("Level", settings["LEVEL"])
+    text += _command("Scalar", SCALAR_NAMES[settings["VARIABLE"]])
+    text += _command("ScalarFull", SCALAR_FULL_NAMES[settings["VARIABLE"]])
+    text += _command("ScalarUnits", first["scalar_units"])
     text += _command("FirstTime", first["first_time"])
     text += _command("LastTime", first["last_time"])
     text += _command("Images", word(n_images))

@@ -11,9 +11,9 @@ again after changing it.
 # Side of each square region, in km.
 SIDE = 420
 # Pressure level of every case, in mb.
-LEVEL = 450
+LEVEL = 400
 # Hour of the first image of every case, in UTC.
-START_HOUR = 4
+START_HOUR = 6
 # Hours after the first image.
 HOURS = 4
 # Keep every FACTOR-th point of HRRR's 3 km grid.
@@ -26,9 +26,9 @@ VARIABLE = "dewpoint"
 # also set its own "side" in km.
 CASES = [
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-19"},
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20"},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22"},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-24"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-21"},
 
 
 
@@ -70,16 +70,16 @@ FIT = {
 # kernel of each of these widths. The pair with the lowest RMSE at the centers of the
 # largest window, which are the common set, is kept for each case.
 DRIFT = {
-    "windows_km": [144, 192],
+    "windows_km": [144, 196],
     "stride_km": 24,
-    "bandwidths_km": [6, 24, 48],
+    "bandwidths_km": [24, 36, 48],
     "smoothness": 1.5,
     "max_steps": 100,
-    "chunk": 64,
+    "chunk": 256,
 }
 # TV-L1 is fit with each of these weights of matching the images, and the one with the
 # lowest RMSE on the common set is kept for each case.
-OPTICAL_FLOW = {"attachments": [10, 15, 25, 30, 35, 40, 45, 50]}
+OPTICAL_FLOW = {"attachments": [10, 20, 30, 40, 50]}
 
 # ----------------------------------------------------------------------------- both steps
 # `run.py` and `compare.py` both use these.

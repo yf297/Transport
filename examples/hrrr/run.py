@@ -31,7 +31,6 @@ import transport
 import write
 from transport import HOUR, KM, plot
 
-SCALAR_NAMES = {"water_vapor": "Water vapor", "dewpoint": "Dew point"}
 # The estimate is drawn as bright orange arrows, and the HRRR wind as the cyan ones of the
 # package. The line of the RMSE is a dark purple.
 ESTIMATE_COLOR = "#fb923c"
@@ -225,7 +224,8 @@ def figure_cases(summaries, fields, estimates):
             if estimates is not None:
                 draw_wind(axes[row, 3], estimates[row], middle, extent, high, ESTIMATE_COLOR)
             colorbar = fig.colorbar(scale, ax=axes[row, :2], shrink=0.8, extend="both")
-            colorbar.set_label(f"{SCALAR_NAMES[settings.VARIABLE]} ({scalar.units})")
+            name = write.SCALAR_NAMES[settings.VARIABLE].capitalize()
+            colorbar.set_label(f"{name} ({scalar.units})")
             # The case's name, in bold, left of the row's y labels. It goes on two lines,
             # because on one line it is longer than the row is tall and the layout fails.
             label = labels[row].replace(", ", "\n")
