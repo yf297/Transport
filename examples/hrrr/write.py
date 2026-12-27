@@ -2,20 +2,27 @@ r"""Write the numbers, tables and figures of the paper's HRRR section from saved
 
     python examples/hrrr/write.py
 
-`run.py` calls this at the end of a run. Run it alone to write the paper again from the
-results saved in results/hrrr, without fitting again.
+`run.py` and `compare.py` call this when they end. Run it alone to write the paper again
+from the results saved in results/hrrr, without fitting again.
 
 The prose of the section is written by hand in paper/sections/hrrr.tex. This writes only
-what changes with a run, into paper/generated/hrrr:
+what changes with a run, into paper/generated/hrrr. From the fit of `run.py`:
 
     numbers.tex              a command for each number in the prose, such as \hrrrCases
-    cases_table.tex          the three tables of results
+    cases_table.tex          the table of the cases and the table of the fits
     fit_table.tex
-    compare_table.tex
-    cases.pdf                the four figures
+    cases.pdf                the figure of the cases and the figure of the estimate
     estimate.pdf
-    speed_scatter.pdf
+
+and from the comparison of `compare.py`:
+
+    comparison_numbers.tex   the commands of the comparison, such as \hrrrBestAmong
+    compare_table.tex        the table of the comparison
+    speed_scatter.pdf        its two figures
     rmse_against_rms.pdf
+
+The comparison is written only if it was made from the saved fit. After a new fit, its
+files in the paper stay as they were until `compare.py` has run.
 """
 
 import datetime
@@ -267,7 +274,7 @@ def _command(name, value):
 
 
 def numbers(summaries, settings):
-    """Return the text of numbers.tex: a command for each number in the prose."""
+    """Return the text of numbers.tex: a command for each number of the fit in the prose."""
     n = len(summaries)
     first = summaries[0]
     n_images = first["n_times"]
@@ -314,6 +321,19 @@ def numbers(summaries, settings):
         "TimeLengthscale",
         span([s["time_lengthscale_hours"] for s in summaries], 1),
     )
+    return text
+
+
+def comparison_numbers(summaries, settings):
+    """Return the text of comparison_numbers.tex: a command for each number of the comparison.
+
+    `summaries` holds the fit and the comparison of every case, and `settings` those of
+    the comparison.
+    """
+    n = len(summaries)
+    first = summaries[0]
+
+    text = HEADER
 
     text += "\n% The comparison with the drift model and optical flow.\n"
     common_grid = first["common_grid"]
@@ -564,25 +584,52 @@ def figure_rmse_against_rms(summaries, path):
 # ----------------------------------------------------------------------------- write
 
 
+def merged(fits, comparisons):
+    """Return the summary of every case with the numbers of its comparison added."""
+    summaries = []
+    for fit, comparison in zip(fits, comparisons):
+        summary = dict(fit)
+        summary.update(comparison)
+        summaries.append(summary)
+    return summaries
+
+
 def write_paper():
-    """Write the generated files of the paper from the saved results."""
+    """Write the generated files of the paper from the saved results.
+
+    The files of the fit are always written. Those of the comparison are written only if
+    the saved comparison was made from the saved fit.
+    """
     folder = RESULTS
     with open(folder / "results.json") as file:
-        run = json.load(file)
-    settings = run["settings"]
-    summaries = run["cases"]
+        fit = json.load(file)
+    summaries = fit["cases"]
     label_cases(summaries)
 
     GENERATED.mkdir(parents=True, exist_ok=True)
-    (GENERATED / "numbers.tex").write_text(numbers(summaries, settings))
+    (GENERATED / "numbers.tex").write_text(numbers(summaries, fit["settings"]))
     (GENERATED / "cases_table.tex").write_text(cases_table(summaries))
     (GENERATED / "fit_table.tex").write_text(fit_table(summaries))
-    (GENERATED / "compare_table.tex").write_text(compare_table(summaries))
     shutil.copyfile(folder / "cases.pdf", GENERATED / "cases.pdf")
     shutil.copyfile(folder / "estimate.pdf", GENERATED / "estimate.pdf")
+    print(f"wrote the fit in {GENERATED} from {folder}")
+
+    made_from = None
+    if (folder / "comparison.json").exists():
+        with open(folder / "comparison.json") as file:
+            comparison = json.load(file)
+        made_from = comparison["fit_time"]
+    if made_from != fit["fit_time"]:
+        print("The comparison in the paper is not of this fit: run compare.py to update it.")
+        return
+    summaries = merged(fit["cases"], comparison["cases"])
+    label_cases(summaries)
+    text = comparison_numbers(summaries, comparison["settings"])
+    (GENERATED / "comparison_numbers.tex").write_text(text)
+    (GENERATED / "compare_table.tex").write_text(compare_table(summaries))
     shutil.copyfile(folder / "speed_scatter.pdf", GENERATED / "speed_scatter.pdf")
     figure_rmse_against_rms(summaries, GENERATED / "rmse_against_rms.pdf")
-    print(f"wrote {GENERATED} from {folder}")
+    print(f"wrote the comparison in {GENERATED} from {folder}")
 
 
 if __name__ == "__main__":

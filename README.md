@@ -15,7 +15,7 @@ the **velocity** of that flow. The HRRR wind is used only to check the estimate.
 | --- | --- |
 | `src/transport` | The package. |
 | `tests` | Its tests. |
-| `examples/hrrr` | The HRRR example of the paper: `settings.py`, `run.py` and `write.py`. |
+| `examples/hrrr` | The HRRR example of the paper: `settings.py`, `run.py`, `compare.py` and `write.py`, and a notebook to try the cases in. |
 | `examples/goes` | The GOES notebook. |
 | `results` | What the examples save. Not in git. |
 | `paper` | The paper, a clone of its Overleaf project with its own git history. Not in this repository's git. |
@@ -23,18 +23,22 @@ the **velocity** of that flow. The HRRR wind is used only to check the estimate.
 ## The HRRR example and the paper
 
 ```
-python examples/hrrr/run.py               # fit the cases and write them into the paper
-python examples/hrrr/run.py --no-drift    # the same, without the drift model
-python examples/hrrr/run.py --look        # no fit: only the figure and the table of the cases
-python examples/hrrr/write.py             # write the paper again from the saved results
+python examples/hrrr/run.py                  # fit the transport model and write the fits into the paper
+python examples/hrrr/run.py --look           # no fit: only the figure and the table of the cases
+python examples/hrrr/compare.py              # fit the other methods and write the comparison
+python examples/hrrr/compare.py --no-drift   # the same, without the drift model
+python examples/hrrr/write.py                # write the paper again from the saved results
 ```
 
 `settings.py` holds the cases and every setting, and is the only file to edit between
-runs. `run.py` fits the transport model and two baselines, the drift model and optical
-flow, to each case and saves the results in `results/hrrr`. With `--no-drift` it leaves
-out the drift model. `write.py` then writes what
-changes with a run into `paper/generated/hrrr`: a LaTeX command for each number
-(`numbers.tex`), the tables of results and the figures.
+runs. There are two steps. `run.py` fits the transport model to each case and saves the
+results and the estimated winds in `results/hrrr`. `compare.py` then reads those
+estimates, fits optical flow and the drift model, and saves the comparison. It must run
+with the cases and the grid of the saved fit, and with `--no-drift` it leaves out the
+drift model. After each step, `write.py` writes what changes with it into
+`paper/generated/hrrr`: a LaTeX command for each number (`numbers.tex` for the fit and
+`comparison_numbers.tex` for the comparison), the tables of results and the figures. After
+a new fit, the comparison in the paper stays as it was until `compare.py` has run.
 
 The prose of the section is written by hand in `paper/sections/hrrr.tex` and uses those
 commands, so it follows the latest run. To see the PDF, commit and push `paper` to Overleaf.
