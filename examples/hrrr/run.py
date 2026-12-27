@@ -20,6 +20,7 @@ The rest of the section keeps the last fit until the next run.
 import argparse
 import datetime
 import json
+import math
 
 import matplotlib
 import matplotlib.pyplot as plt
@@ -50,11 +51,12 @@ def case_key(case):
 # ----------------------------------------------------------------------------- fits
 
 
-def fit_transport(scalar, wind):
-    """Fit the transport model to one case.
+def fit_transport(scalar, wind, time_lengthscale_hours):
+    """Fit the transport model to one case, starting from this lengthscale of time.
 
-    Return (estimate, model): the estimated wind at the points of `wind`, and the fitted
-    values the paper uses.
+    An infinite lengthscale of time stays infinite. That is the pure transport model, in
+    which the scalar does not change along a trajectory. Return (estimate, model): the
+    estimated wind at the points of `wind`, and the fitted values the paper uses.
     """
     torch.manual_seed(settings.SEED)
     scaling = transport.Scaling(scalar.points)
@@ -65,7 +67,7 @@ def fit_transport(scalar, wind):
         mean=scalar.mean(),
         variance=scalar.variance(),
         lengthscale=settings.MODEL["lengthscale_km"] * KM,
-        time_lengthscale=settings.MODEL["time_lengthscale_hours"] * HOUR,
+        time_lengthscale=time_lengthscale_hours * HOUR,
         noise_variance=settings.MODEL["noise_fraction"] * scalar.variance(),
         lengthscale_per_side=settings.MODEL["lengthscale_per_side"],
     )
@@ -156,16 +158,22 @@ def describe(data):
     }
 
 
+def fit_numbers(wind, estimate, model):
+    """Return the RMSE of an estimate of `wind`, and the fitted variances of its model."""
+    error = estimate.at(wind.points).values.numpy() - wind.values.numpy()
+    return {
+        "rmse": _rmse(error),
+        "sigma": model["variance"] ** 0.5,
+        "noise_variance": model["noise_variance"],
+    }
+
+
 def summarize(data):
     """Return the numbers the paper uses for the fit of one case, as plain Python values."""
-    wind = data["wind"]
-    error = data["estimate"].at(wind.points).values.numpy() - wind.values.numpy()
     model = data["model"]
     summary = describe(data)
-    summary["rmse"] = _rmse(error)
-    summary["sigma"] = model["variance"] ** 0.5
+    summary.update(fit_numbers(data["wind"], data["estimate"], model))
     summary["time_lengthscale_hours"] = model["time_lengthscale_hours"]
-    summary["noise_variance"] = model["noise_variance"]
     summary["model"] = model
     return summary
 
@@ -259,13 +267,11 @@ def figure_estimate(labels, winds, estimates):
     """Draw Figure 2: the RMSE of the estimate at every image, one panel per case.
 
     `labels`, `winds` and `estimates` hold the name, the HRRR wind and the estimate of
-    each case drawn. A gray line is the RMS of the HRRR wind at every image. A ring marks
-    the middle image, where Figure 1 draws the estimate. The panels share one axis.
-    Return the figure.
+    each case drawn. A gray line is the RMS of the HRRR wind at every image. The panels
+    share one axis. Return the figure.
     """
     columns = len(winds)
     times = winds[0].points.T.unique().tolist()
-    shown = len(times) // 2
     hours = []
     for time in times:
         hours.append(winds[0].points.time_label(time).replace(" UTC", ""))
@@ -312,14 +318,6 @@ def figure_estimate(labels, winds, estimates):
                 marker=".",
                 label="RMSE of the estimate",
             )
-            ax.plot(
-                hours[shown],
-                curves[col][shown],
-                marker="o",
-                markersize=7,
-                markerfacecolor="none",
-                markeredgecolor=ERROR_LINE_COLOR,
-            )
             ax.set_ylim(0, top)
             ax.set_xlabel("Time (UTC)")
             ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
@@ -359,7 +357,12 @@ def data_settings():
 
 
 def run():
-    """Fit the transport model to every case, save the results and write them into the paper."""
+    """Fit the transport model to every case, save the results and write them into the paper.
+
+    Every case is fit twice: with the settings, and then with the lengthscale of time fixed
+    at infinity, the pure transport model. The figures and `compare.py` use the first fit.
+    Figure 1 draws the cases of FIGURE_CASES, and Figure 2 draws every case.
+    """
     # Checked before any case is fit, so a wrong position does not cost a whole run.
     for position in settings.FIGURE_CASES:
         if not 0 <= position < len(settings.CASES):
@@ -373,12 +376,20 @@ def run():
     estimates = []
     for case in settings.CASES:
         data = load_case(case)
+        scalar = data["scalar"]
+        wind = data["wind"]
         print(f"{data['key']}: transport model", flush=True)
-        # `fit_transport` sets the seed, so a case's fit does not depend on the other cases.
-        estimate, model = fit_transport(data["scalar"], data["wind"])
+        # `fit_transport` sets the seed, so a fit depends on no fit before it, and the two
+        # fits of a case start from the same flow.
+        time_lengthscale_hours = settings.MODEL["time_lengthscale_hours"]
+        estimate, model = fit_transport(scalar, wind, time_lengthscale_hours)
         data["estimate"] = estimate
         data["model"] = model
-        summaries.append(summarize(data))
+        summary = summarize(data)
+        print(f"{data['key']}: pure transport model", flush=True)
+        pure_estimate, pure_model = fit_transport(scalar, wind, math.inf)
+        summary["pure"] = fit_numbers(wind, pure_estimate, pure_model)
+        summaries.append(summary)
         fields.append((data["scalar"], data["wind"]))
         estimates.append(estimate)
 
@@ -405,9 +416,9 @@ def run():
     drawn = [estimates[position] for position in settings.FIGURE_CASES]
     fig = figure_cases(summaries, fields, drawn)
     fig.savefig(folder / "cases.pdf")
-    labels = [summaries[position]["label"] for position in settings.FIGURE_CASES]
-    winds = [fields[position][1] for position in settings.FIGURE_CASES]
-    fig = figure_estimate(labels, winds, drawn)
+    labels = [summary["label"] for summary in summaries]
+    winds = [wind for scalar, wind in fields]
+    fig = figure_estimate(labels, winds, estimates)
     fig.savefig(folder / "estimate.pdf")
     print(f"saved {folder}", flush=True)
     write.write_paper()

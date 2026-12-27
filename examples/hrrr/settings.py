@@ -17,7 +17,7 @@ START_HOUR = 6
 # Hours after the first image.
 HOURS = 4
 # Keep every FACTOR-th point of HRRR's 3 km grid.
-FACTOR = 4
+FACTOR = 5
 # The scalar: "water_vapor" or "dewpoint".
 VARIABLE = "dewpoint"
 
@@ -36,9 +36,9 @@ CASES = [
 
 
 ]
-# Positions in CASES of the cases drawn in Figures 1 and 2.
-#FIGURE_CASES = [0, 1, 2]
-FIGURE_CASES = list(range(len(CASES)))
+# Positions in CASES of the cases drawn in Figure 1. Every other figure draws all cases.
+FIGURE_CASES = [0, 1, 2]
+#FIGURE_CASES = list(range(len(CASES)))
 
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `run.py` and then `compare.py`. `compare.py` alone would still

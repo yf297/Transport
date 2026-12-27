@@ -294,6 +294,7 @@ def numbers(summaries, settings):
 
     text += "\n% The fits of the transport model.\n"
     text += _command("Rmse", span([s["rmse"] for s in summaries], 1))
+    text += _command("PureRmse", span([s["pure"]["rmse"] for s in summaries], 1))
     text += _command(
         "TimeLengthscale",
         span([s["time_lengthscale_hours"] for s in summaries], 1),
@@ -429,7 +430,10 @@ def _bold(text):
 
 
 def fit_table(summaries):
-    """Return the table of fitted parameters, RMS wind and RMSE, one row per case."""
+    """Return the table of fitted parameters, RMS wind and RMSE, two rows per case.
+
+    The second row of a case is its fit with the lengthscale of time fixed at infinity.
+    """
     head = [
         _first_column(summaries),
         "$\\hat\\sigma^2$",
@@ -449,6 +453,16 @@ def fit_table(summaries):
             power_of_ten(s["noise_variance"]),
             f"{s['rms']:.2f}",
             f"{s['rmse']:.2f}",
+        ]
+        rows.append(" & ".join(cells) + " \\\\")
+        pure = s["pure"]
+        cells = [
+            "",
+            physical(pure["sigma"] ** 2),
+            "$\\infty$",
+            power_of_ten(pure["noise_variance"]),
+            "",
+            f"{pure['rmse']:.2f}",
         ]
         rows.append(" & ".join(cells) + " \\\\")
     return _tabular(align, head, "\n".join(rows))
