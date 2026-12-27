@@ -58,7 +58,7 @@ def fit_transport(scalar, wind):
     values the paper uses.
     """
     torch.manual_seed(settings.SEED)
-    scaling = transport.Scaling(scalar.points)
+    scaling = transport.Scaling(scalar.points, time_origin=settings.MODEL["time_origin"])
     flow = transport.NeuralFlow(scaling, **settings.FLOW)
     gp = transport.TransportGP(
         flow=flow,
@@ -339,6 +339,14 @@ def figure_estimate(labels, winds, estimates):
 # ----------------------------------------------------------------------------- run
 
 
+def print_settings():
+    """Print every setting of settings.py, in its order, to check them before a run."""
+    for name, value in vars(settings).items():
+        if name.isupper():
+            print(f"{name} = {value}", flush=True)
+    print(flush=True)
+
+
 def data_settings():
     """Return the settings that decide the data of the cases, with the names of the cases.
 
@@ -357,6 +365,7 @@ def data_settings():
 
 def run():
     """Fit the transport model to every case, save the results and write them into the paper."""
+    print_settings()
     # Checked before any case is fit, so a wrong position does not cost a whole run.
     for position in settings.FIGURE_CASES:
         if not 0 <= position < len(settings.CASES):
@@ -412,6 +421,7 @@ def run():
 
 def look():
     """Load every case without fitting it, and write its figure and table into the paper."""
+    print_settings()
     summaries = []
     fields = []
     for case in settings.CASES:

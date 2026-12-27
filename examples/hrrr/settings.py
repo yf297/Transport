@@ -38,7 +38,10 @@ MODEL = {
     "time_lengthscale_hours": 12,
     # Starting noise variance, as a fraction of the variance.
     "noise_fraction": 0.01,
-    "lengthscale_per_side": 5,
+    "lengthscale_per_side": 8,
+    # Where in the period the flow is the identity: 0 is the first image, 0.5 the middle
+    # image and 1 the last.
+    "time_origin": 0.5,
 }
 FIT = {
     "batch_size": 4096,
@@ -46,7 +49,7 @@ FIT = {
     "lr_flow": 0.004,
     "lr_covariance": 0.02,
     "lr_noise": 0.01,
-    "log_every": 150,
+    "log_every": 50,
 }
 # `bandwidth_km` is the width of the kernel that smooths the window estimates.
 DRIFT = {
@@ -59,5 +62,5 @@ DRIFT = {
 }
 # TV-L1 is fit with each of these weights of matching the images, and the one with the
 # lowest RMSE on the common set is kept for each case.
-OPTICAL_FLOW = {"attachments": [5, 10, 15, 25, 30, 40, 60, 80]}
+OPTICAL_FLOW = {"attachments": [10, 15, 25, 30, 35, 40, 45, 50]}
 DEVICE = "cuda"

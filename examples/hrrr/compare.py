@@ -30,8 +30,9 @@ import transport
 import write
 from transport import KM, plot
 
-# The median lines of the figure are drawn through this many bins of the HRRR speed.
-MEDIAN_BINS = 8
+# The line through a method's dots in the figure is a local fit. Its weights are Gaussian,
+# with this standard deviation as a fraction of the range of the HRRR speeds.
+SMOOTH_WIDTH = 0.15
 
 # ----------------------------------------------------------------------------- fits
 
@@ -144,14 +145,33 @@ def summarize(data):
 # ----------------------------------------------------------------------------- figure
 
 
+def smooth_line(x, y):
+    """Return a smooth line through the dots (x, y), as the x and the y of its points.
+
+    The line is a local linear fit. At each of 60 values of x, it has the value there of
+    the straight line fit to the dots by least squares, with Gaussian weights centered
+    there. The values go from the 2nd to the 98th percentile of x, because the fit is
+    poor where the dots are few.
+    """
+    width = SMOOTH_WIDTH * (x.max() - x.min())
+    line_x = np.linspace(np.quantile(x, 0.02), np.quantile(x, 0.98), 60)
+    line_y = []
+    for center in line_x:
+        weights = np.exp(-0.5 * ((x - center) / width) ** 2)
+        # `polyfit` multiplies the errors by its weights before squaring them.
+        slope, value = np.polyfit(x - center, y, 1, w=np.sqrt(weights))
+        line_y.append(value)
+    return line_x, line_y
+
+
 def figure_speed_scatter(summaries, speeds):
     """Draw the speed of each method's estimate against that of the HRRR wind, by point.
 
     `speeds` holds what `common_speeds` returns for every case. There is one panel per
     case, in one row, with one dot per method at every point of the common set, in space
-    and time. A dot on the dashed line has equal speeds. Each method also has a line: the
-    median of its speed in bins of the HRRR speed, which hold the same number of points.
-    The colors are those of the figure of the RMSE. Return the figure.
+    and time. A dot on the dashed line has equal speeds. Each method also has the smooth
+    line of `smooth_line` through its dots. The colors are those of the figure of the
+    RMSE. Return the figure.
     """
     methods = write._methods(summaries)
     columns = len(summaries)
@@ -187,14 +207,13 @@ def figure_speed_scatter(summaries, speeds):
                 alpha=0.35,
                 rasterized=True,
             )
-            # The points from the slowest HRRR wind to the fastest, split into the bins.
-            bins = np.array_split(np.argsort(x), MEDIAN_BINS)
-            middles = [np.median(x[rows]) for rows in bins]
             for key, name in methods:
-                medians = [np.nanmedian(case[key][rows]) for rows in bins]
+                # The line leaves out the points where the method has no estimate.
+                known = ~np.isnan(case[key])
+                line_x, line_y = smooth_line(x[known], case[key][known])
                 # A wider white line under each line keeps it apart from the dots.
-                ax.plot(middles, medians, color="white", linewidth=3)
-                ax.plot(middles, medians, color=write.METHOD_COLORS[key], linewidth=1.5, label=name)
+                ax.plot(line_x, line_y, color="white", linewidth=3)
+                ax.plot(line_x, line_y, color=write.METHOD_COLORS[key], linewidth=1.5, label=name)
             # Both axes run between the multiples of 5 that hold every dot.
             low = 5 * math.floor(min(x.min(), np.nanmin(dots_y)) / 5)
             high = 5 * math.ceil(max(x.max(), np.nanmax(dots_y)) / 5)
@@ -224,6 +243,7 @@ def compare(with_drift):
 
     The drift model is fit only if `with_drift`.
     """
+    run.print_settings()
     folder = write.RESULTS
     with open(folder / "results.json") as file:
         fit = json.load(file)
