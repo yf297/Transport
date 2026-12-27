@@ -16,7 +16,7 @@ the **velocity** of that flow. The HRRR wind is used only to check the estimate.
 | `src/transport` | The package. |
 | `tests` | Its tests. |
 | `examples/hrrr` | The HRRR example of the paper: `settings.py`, `run.py`, `compare.py` and `write.py`. |
-| `examples/goes` | The GOES example: `settings.py` and `run.py`, which draws the cases for the paper, and a notebook. |
+| `examples/goes` | The GOES example: `settings.py` and `run.py`, which fits the cases and draws them for the paper. |
 | `results` | What the examples save. Not in git. |
 | `paper` | The paper, a clone of its Overleaf project with its own git history. Not in this repository's git. |
 

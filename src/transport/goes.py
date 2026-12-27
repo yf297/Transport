@@ -13,6 +13,9 @@ from .hrrr import PLATE_CARREE
 from .samples import Points, ScalarSample, VelocitySample
 from .units import KM, readable_units
 
+# The length of a degree of latitude on a sphere with the Earth's mean radius.
+METERS_PER_DEGREE = 111195.0
+
 
 def load(date, hours, band, center, side, every=6):
     """Load band imagery and derived motion winds for `hours` hours from `date`.
@@ -24,8 +27,10 @@ def load(date, hours, band, center, side, every=6):
 
     The imagery keeps every `every`-th CONUS frame, which are 5 minutes apart, on its 2 km
     pixels: thin it with `imagery.grid_subsample(factor)`. The winds are the DMW vectors
-    inside the square at each kept frame time, on scattered points. Only the files of the
-    kept frames are downloaded.
+    inside the square at each kept frame time, on scattered points. Their values are as
+    published, the wind relative to the ground toward the east and the north, so they are
+    not velocities in the projection: see `ground_velocity` and `projected_velocity`. Only
+    the files of the kept frames are downloaded.
     """
     start = pd.Timestamp(date)
     end = start + pd.Timedelta(hours=hours, minutes=5)
@@ -80,7 +85,8 @@ def load(date, hours, band, center, side, every=6):
         direction = np.deg2rad(vectors.wind_direction.values)
         u = -vectors.wind_speed.values * np.sin(direction)
         v = -vectors.wind_speed.values * np.cos(direction)
-        xy, uv = _project_vectors(proj, vectors.lon.values, vectors.lat.values, u, v)
+        xy = proj.transform_points(PLATE_CARREE, vectors.lon.values, vectors.lat.values)[:, :2]
+        uv = np.column_stack((u, v))
         # Keep the vectors inside the imagery's square.
         inside_x = (xy[:, 0] >= left) & (xy[:, 0] <= right)
         inside_y = (xy[:, 1] >= bottom) & (xy[:, 1] <= top)
@@ -90,7 +96,6 @@ def load(date, hours, band, center, side, every=6):
         times = np.full(len(xy), time)
         TXY_parts.append(np.column_stack((times, xy)))
         UV_parts.append(uv)
-        # Projecting keeps the units, since the projection measures in meters.
         UV_units = readable_units(vectors.wind_speed.attrs.get("units"))
     wind_points = Points(
         _tensor(np.concatenate(TXY_parts)),
@@ -101,6 +106,43 @@ def load(date, hours, band, center, side, every=6):
     )
     winds = VelocitySample(wind_points, _tensor(np.concatenate(UV_parts)), UV_units)
     return imagery, winds
+
+
+def ground_velocity(velocity):
+    """Return a velocity in the satellite's projection as the wind relative to the ground.
+
+    `velocity` holds displacements per second in the projection, as a flow fitted to the
+    imagery gives. The result has the same points, and its values are toward the east and
+    the north, as the DMW vectors are.
+    """
+    proj = velocity.points.proj
+    XY = velocity.points.XY.double().numpy()
+    # Move every point by one second of velocity, and see how far it went on the ground.
+    moved = XY + velocity.values.double().numpy()
+    start = PLATE_CARREE.transform_points(proj, XY[:, 0], XY[:, 1])[:, :2]
+    end = PLATE_CARREE.transform_points(proj, moved[:, 0], moved[:, 1])[:, :2]
+    east = (end[:, 0] - start[:, 0]) * METERS_PER_DEGREE * np.cos(np.radians(start[:, 1]))
+    north = (end[:, 1] - start[:, 1]) * METERS_PER_DEGREE
+    UV = _tensor(np.column_stack((east, north)))
+    return velocity.replace(velocity.points, UV)
+
+
+def projected_velocity(velocity):
+    """Return a wind relative to the ground as a velocity in the satellite's projection.
+
+    It is the inverse of `ground_velocity`: `velocity` holds values toward the east and the
+    north, as the DMW vectors do, and the result holds displacements per second in the
+    projection, which is what arrows on a map of the imagery show.
+    """
+    proj = velocity.points.proj
+    XY = velocity.points.XY.double().numpy()
+    UV = velocity.values.double().numpy()
+    start = PLATE_CARREE.transform_points(proj, XY[:, 0], XY[:, 1])[:, :2]
+    # Move every point by one second of wind on the ground, then project it again.
+    longitude = start[:, 0] + UV[:, 0] / (METERS_PER_DEGREE * np.cos(np.radians(start[:, 1])))
+    latitude = start[:, 1] + UV[:, 1] / METERS_PER_DEGREE
+    moved = proj.transform_points(PLATE_CARREE, longitude, latitude)[:, :2]
+    return velocity.replace(velocity.points, _tensor(moved - XY))
 
 
 def _files(start, end, product, band):
@@ -125,21 +167,6 @@ def _download(file):
         path.parent.mkdir(parents=True, exist_ok=True)
         goes2go.data.fs.get(file, str(path))
     return path
-
-
-def _project_vectors(proj, lon, lat, u, v):
-    """Return the positions in `proj` and the vectors (u, v) as displacements per second there.
-
-    The vectors come in as earth-relative m/s. A model fit on imagery in `proj` estimates
-    velocity in the units returned.
-    """
-    meters_per_degree = 111195.0
-    xy = proj.transform_points(PLATE_CARREE, lon, lat)[:, :2]
-    # Move every location by one second of wind, then project it again.
-    lon_moved = lon + u / (meters_per_degree * np.cos(np.radians(lat)))
-    lat_moved = lat + v / meters_per_degree
-    xy_moved = proj.transform_points(PLATE_CARREE, lon_moved, lat_moved)[:, :2]
-    return xy, xy_moved - xy
 
 
 def _tensor(array):
