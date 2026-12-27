@@ -9,7 +9,7 @@ SIDE = 420
 # Hours after the first image.
 HOURS = 4
 # Keep every FACTOR-th point of HRRR's 3 km grid.
-FACTOR = 2
+FACTOR = 5
 # The scalar: "water_vapor" or "dewpoint".
 VARIABLE = "water_vapor"
 
@@ -17,12 +17,10 @@ VARIABLE = "water_vapor"
 # for its coordinates), `center` is (longitude, latitude), `date` the first time in UTC and
 # `level` the pressure level in mb. A case can also set its own "side" in km.
 CASES = [
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 00:00", "level": 350},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-16 00:00", "level": 500},
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 00:00", "level": 500},
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20 00:00", "level": 350},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20 00:00", "level": 350},
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22 00:00", "level": 350},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22 00:00", "level": 500},
 ]
 # Positions in CASES of the cases drawn in Figures 1 and 2.
 #FIGURE_CASES = [0, 1, 2]
@@ -55,5 +53,7 @@ DRIFT = {
     "max_steps": 100,
     "chunk": 64,
 }
-OPTICAL_FLOW = {"attachment": 15}
+# TV-L1 is fit with each of these weights of matching the images, and the one with the
+# lowest RMSE on the common set is kept for each case.
+OPTICAL_FLOW = {"attachments": [10, 15, 25, 40, 60]}
 DEVICE = "cuda"

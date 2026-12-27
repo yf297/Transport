@@ -12,8 +12,9 @@ what changes with a run, into paper/generated/hrrr:
     cases_table.tex          the three tables of results
     fit_table.tex
     compare_table.tex
-    cases.pdf                the three figures
+    cases.pdf                the four figures
     estimate.pdf
+    speed_scatter.pdf
     rmse_against_rms.pdf
 """
 
@@ -330,6 +331,8 @@ def numbers(summaries, settings):
         "CommonOpticalFlow",
         span([s["common_rmse"]["of"] for s in summaries], 2),
     )
+    attachments = [f"{value:g}" for value in settings["OPTICAL_FLOW"]["attachments"]]
+    text += _command("Attachments", ", ".join(attachments))
     # The slowest and the fastest case, by the RMS of the HRRR wind on the common set.
     by_speed = sorted(summaries, key=_rms_common)
     slowest = by_speed[0]
@@ -478,7 +481,10 @@ def _methods(summaries):
 
 
 def compare_table(summaries):
-    """Return the table of RMS wind and RMSE on the common set, the lowest RMSE in bold."""
+    """Return the table of RMS wind and RMSE on the common set, the lowest RMSE in bold.
+
+    The last column is the attachment that was kept for TV-L1.
+    """
     one_level = _one_level(summaries)
     methods = _methods(summaries)
     head, align = _first_columns(summaries)
@@ -487,6 +493,8 @@ def compare_table(summaries):
     for _, label in methods:
         head.append(label)
         align += "c"
+    head.append("$\\lambda$")
+    align += "c"
 
     rows = []
     for i, s in enumerate(summaries):
@@ -500,6 +508,7 @@ def compare_table(summaries):
             if key == best:
                 value = _bold(value)
             cells.append(value)
+        cells.append(f"{s['attachment']:g}")
         rows.append(" & ".join(cells) + " \\\\")
     return _tabular(align, head, "\n".join(rows))
 
@@ -571,6 +580,7 @@ def write_paper():
     (GENERATED / "compare_table.tex").write_text(compare_table(summaries))
     shutil.copyfile(folder / "cases.pdf", GENERATED / "cases.pdf")
     shutil.copyfile(folder / "estimate.pdf", GENERATED / "estimate.pdf")
+    shutil.copyfile(folder / "speed_scatter.pdf", GENERATED / "speed_scatter.pdf")
     figure_rmse_against_rms(summaries, GENERATED / "rmse_against_rms.pdf")
     print(f"wrote {GENERATED} from {folder}")
 
