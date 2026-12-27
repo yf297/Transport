@@ -40,9 +40,8 @@ RMS_LINE_COLOR = "#8a8a8a"
 
 
 def case_key(case):
-    """Return a case's name in messages, as in michigan_2024-05-20_0600_500mb."""
-    date = case["date"]
-    key = f"{date[:10]}_{date[11:13]}{date[14:16]}_{case['level']}mb"
+    """Return a case's name in messages, as in michigan_2024-05-20."""
+    key = case["date"]
     if case.get("place"):
         place = case["place"].lower().replace(" ", "_")
         key = f"{place}_{key}"
@@ -94,14 +93,14 @@ def fit_transport(scalar, wind):
 def load_case(case):
     """Load the scalar and the wind of one case, and print how fast the wind is.
 
-    Return them with the case's name, time and region, as a dictionary.
+    Return them with the case's name, day and region, as a dictionary.
     """
     name = case_key(case)
     side = case.get("side", settings.SIDE)
     scalar, wind = transport.hrrr.load(
-        date=case["date"],
+        date=f"{case['date']} {settings.START_HOUR:02d}:00",
         hours=settings.HOURS,
-        level=case["level"],
+        level=settings.LEVEL,
         center=case["center"],
         side=side,
         factor=settings.FACTOR,
@@ -114,7 +113,6 @@ def load_case(case):
     return {
         "key": name,
         "date": case["date"],
-        "level": case["level"],
         "place": case.get("place"),
         "center": list(case["center"]),
         "side_km": side,
@@ -140,8 +138,7 @@ def describe(data):
     labels = [wind.points.time_label(time) for time in times]
     return {
         "key": data["key"],
-        "date": data["date"][:10],
-        "level": data["level"],
+        "date": data["date"],
         "place": data["place"],
         "center": data["center"],
         "side_km": data["side_km"],
@@ -194,7 +191,7 @@ def figure_cases(summaries, fields, estimates):
     Every panel of arrows has the same scale, which comes from the HRRR winds of all the
     cases drawn. Return the figure.
     """
-    labels = [summaries[position]["tag"] for position in settings.FIGURE_CASES]
+    labels = [summaries[position]["label"] for position in settings.FIGURE_CASES]
     fields = [fields[position] for position in settings.FIGURE_CASES]
     rows = len(fields)
     columns = 3
@@ -349,6 +346,8 @@ def data_settings():
     """
     return {
         "SIDE": settings.SIDE,
+        "LEVEL": settings.LEVEL,
+        "START_HOUR": settings.START_HOUR,
         "HOURS": settings.HOURS,
         "FACTOR": settings.FACTOR,
         "VARIABLE": settings.VARIABLE,
@@ -403,7 +402,7 @@ def run():
     drawn = [estimates[position] for position in settings.FIGURE_CASES]
     fig = figure_cases(summaries, fields, drawn)
     fig.savefig(folder / "cases.pdf")
-    labels = [summaries[position]["tag"] for position in settings.FIGURE_CASES]
+    labels = [summaries[position]["label"] for position in settings.FIGURE_CASES]
     winds = [fields[position][1] for position in settings.FIGURE_CASES]
     fig = figure_estimate(labels, winds, drawn)
     fig.savefig(folder / "estimate.pdf")

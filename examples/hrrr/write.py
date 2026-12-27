@@ -174,41 +174,14 @@ def degrees(center):
 # ----------------------------------------------------------------------------- names
 
 
-def _name(summary, several_levels):
-    """Return what must differ between two cases for their labels to tell them apart."""
-    if several_levels:
-        return (summary["label"], summary["level"])
-    return (summary["label"], None)
-
-
-def _tell_apart(summaries, several_levels, by):
-    """Add the date or the first time to the labels that more than one case has."""
-    names = [_name(s, several_levels) for s in summaries]
-    counts = Counter(names)
-    for s, name in zip(summaries, names):
-        if counts[name] == 1:
-            continue
-        if by == "date":
-            extra_label = f", {s['date']}"
-            extra_phrase = f" on {s['day']}"
-        else:
-            extra_label = f" ({s['first_time']} UTC)"
-            extra_phrase = f" ({s['first_time']} UTC)"
-        if extra_label not in s["label"]:
-            s["label"] += extra_label
-            s["phrase"] += extra_phrase
-
-
 def label_cases(summaries):
     """Name each case for the tables, the text and the figures.
 
-    `label` is its first cell in a table: the place when the cases are in different regions
-    (its coordinates when it has no place), else its date. `phrase` follows "the case" in
-    the text: "over Michigan", or "of 18 September 2024" in one region, with the level when
-    the levels differ. `tag` names it in a figure: the label with the level. Cases that
-    would get the same name also get their date or first time.
+    `label` is its first cell in a table and its name in a figure: the place when the cases
+    are in different regions (its coordinates when it has no place), else its date.
+    `phrase` follows "the case" in the text: "over Michigan", or "of 18 September 2024" in
+    one region. Places that more than one case has also get the date.
     """
-    several_levels = len({s["level"] for s in summaries}) > 1
     several_regions = not _one_region(summaries)
     for s in summaries:
         moment = datetime.date.fromisoformat(s["date"])
@@ -222,12 +195,11 @@ def label_cases(summaries):
         else:
             s["label"] = degrees(s["center"])
             s["phrase"] = f"centered at {degrees(s['center'])}"
-    _tell_apart(summaries, several_levels, "date")
-    _tell_apart(summaries, several_levels, "time")
+    counts = Counter(s["label"] for s in summaries)
     for s in summaries:
-        s["tag"] = f"{s['label']}, {s['level']} mb"
-        if several_levels:
-            s["phrase"] += f" at {s['level']}mb"
+        if several_regions and counts[s["label"]] > 1:
+            s["label"] += f", {s['date']}"
+            s["phrase"] += f" on {s['day']}"
 
 
 def phrases(cases):
@@ -250,12 +222,6 @@ def _one_region(summaries):
     """Return whether every case has the same center and side."""
     regions = {(tuple(s["center"]), s["side_km"]) for s in summaries}
     return len(regions) == 1
-
-
-def _one_level(summaries):
-    """Return whether every case is at the same pressure level."""
-    levels = {s["level"] for s in summaries}
-    return len(levels) == 1
 
 
 def _first_cell(summaries, i):
@@ -286,6 +252,11 @@ def numbers(summaries, settings):
     text += "\n% The cases.\n"
     text += _command("Cases", word(n))
     text += _command("Side", span([s["side_km"] for s in summaries], 0))
+    # The center of the first case, which the prose gives when the cases share a region.
+    text += _command("Center", degrees(first["center"]))
+    text += _command("Level", settings["LEVEL"])
+    text += _command("FirstTime", first["first_time"])
+    text += _command("LastTime", first["last_time"])
     text += _command("Images", word(n_images))
     text += _command("ImageCount", n_images)
     text += _command("LastImage", n_images - 1)
@@ -404,12 +375,11 @@ def _tabular(align, head, rows):
 def cases_table(summaries):
     """Return the table of the cases: where and when, and the RMS wind speed.
 
-    It has a case and a center column when the cases differ in region, a side column when
-    they differ in side, and a level column when they differ in level.
+    It has a case and a center column when the cases differ in region, and a side column
+    when they differ in side.
     """
     one_region = _one_region(summaries)
     one_side = len({s["side_km"] for s in summaries}) == 1
-    one_level = _one_level(summaries)
     head = []
     align = ""
     if not one_region:
@@ -418,13 +388,8 @@ def cases_table(summaries):
     if not one_region and not one_side:
         head.append("Side (km)")
         align += "r"
-    head += ["Date", "UTC"]
-    align += "lc"
-    if not one_level:
-        head.append("Level (mb)")
-        align += "c"
-    head.append("RMS")
-    align += "r"
+    head += ["Date", "RMS"]
+    align += "lr"
 
     rows = []
     for i, s in enumerate(summaries):
@@ -437,24 +402,16 @@ def cases_table(summaries):
             cells.append(_first_cell(summaries, i))
         else:
             cells.append(s["date"])
-        cells.append(f"{s['first_time']}--{s['last_time']}")
-        if not one_level:
-            cells.append(f"{s['level']}")
         cells.append(f"{s['rms']:.1f}")
         rows.append(" & ".join(cells) + " \\\\")
     return _tabular(align, head, "\n".join(rows))
 
 
-def _first_columns(summaries):
-    """Return the head and alignment of the columns that name a case in a results table."""
-    head = ["Date"]
-    align = "l"
-    if not _one_region(summaries):
-        head = ["Case"]
-    if not _one_level(summaries):
-        head.append("Level (mb)")
-        align += "c"
-    return head, align
+def _first_column(summaries):
+    """Return the head of the column that names a case in a results table."""
+    if _one_region(summaries):
+        return "Date"
+    return "Case"
 
 
 def _bold(text):
@@ -464,23 +421,20 @@ def _bold(text):
 
 def fit_table(summaries):
     """Return the table of fitted parameters, RMS wind and RMSE, one row per case."""
-    one_level = _one_level(summaries)
-    head, align = _first_columns(summaries)
-    head += [
+    head = [
+        _first_column(summaries),
         "$\\hat\\sigma^2$",
         "$\\hat l_0$",
         "$\\hat\\tau^2$",
         "RMS",
         "RMSE",
     ]
-    align += "ccccc"
+    align = "lccccc"
 
     rows = []
     for i, s in enumerate(summaries):
-        cells = [_first_cell(summaries, i)]
-        if not one_level:
-            cells.append(f"{s['level']}")
-        cells += [
+        cells = [
+            _first_cell(summaries, i),
             physical(s["sigma"] ** 2),
             f"{s['time_lengthscale_hours']:.1f}",
             power_of_ten(s["noise_variance"]),
@@ -505,11 +459,9 @@ def compare_table(summaries):
 
     The last column is the attachment that was kept for TV-L1.
     """
-    one_level = _one_level(summaries)
     methods = _methods(summaries)
-    head, align = _first_columns(summaries)
-    head.append("RMS")
-    align += "c"
+    head = [_first_column(summaries), "RMS"]
+    align = "lc"
     for _, label in methods:
         head.append(label)
         align += "c"
@@ -519,10 +471,7 @@ def compare_table(summaries):
     rows = []
     for i, s in enumerate(summaries):
         best = min(s["common_rmse"], key=s["common_rmse"].get)
-        cells = [_first_cell(summaries, i)]
-        if not one_level:
-            cells.append(f"{s['level']}")
-        cells.append(f"{s['rms_common']:.2f}")
+        cells = [_first_cell(summaries, i), f"{s['rms_common']:.2f}"]
         for key, _ in methods:
             value = f"{s['common_rmse'][key]:.2f}"
             if key == best:

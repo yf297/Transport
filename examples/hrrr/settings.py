@@ -5,29 +5,33 @@ figures of the paper's HRRR section follow.
 """
 
 # Side of each square region, in km.
-SIDE = 450
+SIDE = 420
+# Pressure level of every case, in mb.
+LEVEL = 400
+# Hour of the first image of every case, in UTC.
+START_HOUR = 12
 # Hours after the first image.
 HOURS = 4
 # Keep every FACTOR-th point of HRRR's 3 km grid.
-FACTOR = 8
+FACTOR = 5
 # The scalar: "water_vapor" or "dewpoint".
 VARIABLE = "water_vapor"
 
-# One region and time per case: `place` names the region in the text and tables (or None
-# for its coordinates), `center` is (longitude, latitude), `date` the first time in UTC and
-# `level` the pressure level in mb. A case can also set its own "side" in km.
+# One region and day per case: `place` names the region in the text and tables (or None
+# for its coordinates), `center` is (longitude, latitude) and `date` the day. A case can
+# also set its own "side" in km.
 CASES = [
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-16 02:00", "level": 500},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 02:00", "level": 500},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20 02:00", "level": 350},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22 02:00", "level": 350},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-16"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22"},
 ]
 # Positions in CASES of the cases drawn in Figures 1 and 2.
 #FIGURE_CASES = [0, 1, 2]
 FIGURE_CASES = list(range(len(CASES)))
 
 SEED = 0
-FLOW = {"hidden": 48, "depth": 4, "n_blocks": 5}
+FLOW = {"hidden": 48, "depth": 4, "n_blocks": 4}
 MODEL = {
     "smoothness": 1.5,
     "lengthscale_km": 225,
@@ -37,7 +41,7 @@ MODEL = {
     "lengthscale_per_side": 5,
 }
 FIT = {
-    "batch_size": 4096,
+    "batch_size": 3000,
     "max_steps": 600,
     "lr_flow": 0.004,
     "lr_covariance": 0.02,

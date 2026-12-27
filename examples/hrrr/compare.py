@@ -206,7 +206,7 @@ def figure_speed_scatter(summaries, speeds):
             # The borders and the grid are as in the figure of the RMSE.
             ax.spines[["top", "right"]].set_visible(False)
             ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
-            ax.set_title(summary["tag"], fontsize=plot._STYLE["font.size"], fontweight="semibold")
+            ax.set_title(summary["label"], fontsize=plot._STYLE["font.size"], fontweight="semibold")
         # One legend, in the first panel, where Matplotlib finds the fewest dots.
         axes[0, 0].legend(frameon=False, loc="best", fontsize=plot._STYLE["xtick.labelsize"])
         units = summaries[0]["wind_units"]
