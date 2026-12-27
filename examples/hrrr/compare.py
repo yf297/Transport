@@ -30,6 +30,9 @@ import transport
 import write
 from transport import KM, plot
 
+# The median lines of the figure are drawn through this many bins of the HRRR speed.
+MEDIAN_BINS = 8
+
 # ----------------------------------------------------------------------------- fits
 
 
@@ -141,13 +144,14 @@ def summarize(data):
 # ----------------------------------------------------------------------------- figure
 
 
-def figure_speed_scatter(summaries, speeds, path):
+def figure_speed_scatter(summaries, speeds):
     """Draw the speed of each method's estimate against that of the HRRR wind, by point.
 
     `speeds` holds what `common_speeds` returns for every case. There is one panel per
     case, in one row, with one dot per method at every point of the common set, in space
-    and time. A dot on the dashed line has equal speeds. The colors are those of the
-    figure of the RMSE.
+    and time. A dot on the dashed line has equal speeds. Each method also has a line: the
+    median of its speed in bins of the HRRR speed, which hold the same number of points.
+    The colors are those of the figure of the RMSE. Return the figure.
     """
     methods = write._methods(summaries)
     columns = len(summaries)
@@ -169,8 +173,6 @@ def figure_speed_scatter(summaries, speeds, path):
                 dots_x.append(x)
                 dots_y.append(case[key])
                 colors.extend([write.METHOD_COLORS[key]] * len(x))
-                # A dot outside the panel, for the legend.
-                ax.scatter(-1, -1, color=write.METHOD_COLORS[key], s=2, label=name)
             dots_x = np.concatenate(dots_x)
             dots_y = np.concatenate(dots_y)
             colors = np.array(colors)
@@ -180,15 +182,24 @@ def figure_speed_scatter(summaries, speeds, path):
                 dots_x[order],
                 dots_y[order],
                 c=colors[order],
-                s=2,
+                s=3,
                 linewidths=0,
-                alpha=0.5,
+                alpha=0.35,
                 rasterized=True,
             )
-            # Both axes end at the largest speed, rounded up to a multiple of 5.
-            limit = 5 * math.ceil(max(x.max(), np.nanmax(dots_y)) / 5)
-            ax.plot([0, limit], [0, limit], color="#888888", linewidth=0.7, linestyle="--")
-            ax.set(xlim=(0, limit), ylim=(0, limit), aspect="equal")
+            # The points from the slowest HRRR wind to the fastest, split into the bins.
+            bins = np.array_split(np.argsort(x), MEDIAN_BINS)
+            middles = [np.median(x[rows]) for rows in bins]
+            for key, name in methods:
+                medians = [np.nanmedian(case[key][rows]) for rows in bins]
+                # A wider white line under each line keeps it apart from the dots.
+                ax.plot(middles, medians, color="white", linewidth=3)
+                ax.plot(middles, medians, color=write.METHOD_COLORS[key], linewidth=1.5, label=name)
+            # Both axes run between the multiples of 5 that hold every dot.
+            low = 5 * math.floor(min(x.min(), np.nanmin(dots_y)) / 5)
+            high = 5 * math.ceil(max(x.max(), np.nanmax(dots_y)) / 5)
+            ax.plot([low, high], [low, high], color="#888888", linewidth=0.7, linestyle="--")
+            ax.set(xlim=(low, high), ylim=(low, high), aspect="equal")
             # The same ticks on both axes, at round values.
             ax.xaxis.set_major_locator(MaxNLocator(5, steps=[1, 2, 5, 10]))
             ax.yaxis.set_major_locator(MaxNLocator(5, steps=[1, 2, 5, 10]))
@@ -196,19 +207,13 @@ def figure_speed_scatter(summaries, speeds, path):
             ax.spines[["top", "right"]].set_visible(False)
             ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
             ax.set_title(summary["tag"], fontsize=plot._STYLE["font.size"], fontweight="semibold")
-        # One legend, in the corner of the first panel that the dots leave empty. Its dots
-        # are larger than those of the panel, so that their colors show.
-        axes[0, 0].legend(
-            frameon=False,
-            loc="upper left",
-            fontsize=plot._STYLE["xtick.labelsize"],
-            markerscale=3,
-        )
+        # One legend, in the first panel, where Matplotlib finds the fewest dots.
+        axes[0, 0].legend(frameon=False, loc="best", fontsize=plot._STYLE["xtick.labelsize"])
         units = summaries[0]["wind_units"]
         fig.supxlabel(f"HRRR wind speed ({units})", fontsize=plot._STYLE["font.size"])
         fig.supylabel(f"Estimated wind speed ({units})", fontsize=plot._STYLE["font.size"])
-        fig.savefig(path)
         plt.close(fig)
+    return fig
 
 
 # ----------------------------------------------------------------------------- compare
@@ -262,7 +267,8 @@ def compare(with_drift):
     # The figure names the cases and the methods as the paper does.
     labeled = write.merged(fit["cases"], summaries)
     write.label_cases(labeled)
-    figure_speed_scatter(labeled, speeds, folder / "speed_scatter.pdf")
+    fig = figure_speed_scatter(labeled, speeds)
+    fig.savefig(folder / "speed_scatter.pdf")
     print(f"saved {folder}", flush=True)
     write.write_paper()
 

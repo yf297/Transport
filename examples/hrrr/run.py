@@ -36,6 +36,7 @@ SCALAR_NAMES = {"water_vapor": "Water vapor", "dewpoint": "Dew point"}
 # package. The line of the RMSE is a dark purple.
 ESTIMATE_COLOR = "#fb923c"
 ERROR_LINE_COLOR = "#3d1785"
+RMS_LINE_COLOR = "#8a8a8a"
 
 
 def case_key(case):
@@ -182,7 +183,7 @@ def draw_wind(ax, wind, time, extent, high, color):
     ax.text(0, plot._TITLE_HEIGHT, wind.points.time_label(time), transform=ax.transAxes)
 
 
-def figure_cases(summaries, fields, estimates, path):
+def figure_cases(summaries, fields, estimates):
     """Draw Figure 1: one row per case, the scalar at two images, the wind and its estimate.
 
     `summaries` and `fields` hold every case, the first with its labels and the second as
@@ -191,7 +192,7 @@ def figure_cases(summaries, fields, estimates, path):
     column of the estimate is then left out. The scalar is drawn at the first and last
     image, and the HRRR wind and the estimate at the middle image, the estimate in orange.
     Every panel of arrows has the same scale, which comes from the HRRR winds of all the
-    cases drawn.
+    cases drawn. Return the figure.
     """
     labels = [summaries[position]["tag"] for position in settings.FIGURE_CASES]
     fields = [fields[position] for position in settings.FIGURE_CASES]
@@ -250,19 +251,18 @@ def figure_cases(summaries, fields, estimates, path):
         for ax in axes[:, 1:].ravel():
             ax.set_ylabel("")
             ax.tick_params(labelleft=False)
-        fig.savefig(path)
         plt.close(fig)
+    return fig
 
 
-def figure_estimate(summaries, fields, estimates, path):
+def figure_estimate(labels, winds, estimates):
     """Draw Figure 2: the RMSE of the estimate at every image, one panel per case.
 
-    `summaries`, `fields` and `estimates` are as in `figure_cases`, and the cases drawn
-    are those of Figure 1. A ring marks the middle image, where Figure 1 draws the
-    estimate. The panels share one axis.
+    `labels`, `winds` and `estimates` hold the name, the HRRR wind and the estimate of
+    each case drawn. A gray line is the RMS of the HRRR wind at every image. A ring marks
+    the middle image, where Figure 1 draws the estimate. The panels share one axis.
+    Return the figure.
     """
-    labels = [summaries[position]["tag"] for position in settings.FIGURE_CASES]
-    winds = [fields[position][1] for position in settings.FIGURE_CASES]
     columns = len(winds)
     times = winds[0].points.T.unique().tolist()
     shown = len(times) // 2
@@ -270,16 +270,21 @@ def figure_estimate(summaries, fields, estimates, path):
     for time in times:
         hours.append(winds[0].points.time_label(time).replace(" UTC", ""))
 
-    # The RMSE of each case at each image.
+    # The RMSE of each case at each image, and the RMS of its HRRR wind.
     curves = []
+    wind_curves = []
     for wind, estimate in zip(winds, estimates):
         error = estimate - wind
         size = error.speed()
+        speed = wind.speed()
         curve = []
+        wind_curve = []
         for frame in range(len(times)):
             curve.append(size.frames(frame).rms())
+            wind_curve.append(speed.frames(frame).rms())
         curves.append(curve)
-    top = 1.1 * np.max(curves)
+        wind_curves.append(wind_curve)
+    top = 1.1 * max(np.max(curves), np.max(wind_curves))
 
     with matplotlib.rc_context(plot._STYLE):
         fig, axes = plt.subplots(
@@ -291,7 +296,22 @@ def figure_estimate(summaries, fields, estimates, path):
         )
         for col in range(columns):
             ax = axes[0, col]
-            ax.plot(hours, curves[col], color=ERROR_LINE_COLOR, linewidth=1.3, marker=".")
+            ax.plot(
+                hours,
+                wind_curves[col],
+                color=RMS_LINE_COLOR,
+                linewidth=1.3,
+                marker=".",
+                label="RMS of the HRRR wind",
+            )
+            ax.plot(
+                hours,
+                curves[col],
+                color=ERROR_LINE_COLOR,
+                linewidth=1.3,
+                marker=".",
+                label="RMSE of the estimate",
+            )
             ax.plot(
                 hours[shown],
                 curves[col][shown],
@@ -311,11 +331,12 @@ def figure_estimate(summaries, fields, estimates, path):
                 fontweight="semibold",
             )
             if col == 0:
-                ax.set_ylabel(f"RMSE ({winds[0].units})")
+                ax.set_ylabel(winds[0].units)
+                ax.legend(frameon=False, loc="best", fontsize=plot._STYLE["xtick.labelsize"])
             else:
                 ax.tick_params(labelleft=False)
-        fig.savefig(path)
         plt.close(fig)
+    return fig
 
 
 # ----------------------------------------------------------------------------- run
@@ -380,8 +401,12 @@ def run():
 
     write.label_cases(summaries)
     drawn = [estimates[position] for position in settings.FIGURE_CASES]
-    figure_cases(summaries, fields, drawn, folder / "cases.pdf")
-    figure_estimate(summaries, fields, drawn, folder / "estimate.pdf")
+    fig = figure_cases(summaries, fields, drawn)
+    fig.savefig(folder / "cases.pdf")
+    labels = [summaries[position]["tag"] for position in settings.FIGURE_CASES]
+    winds = [fields[position][1] for position in settings.FIGURE_CASES]
+    fig = figure_estimate(labels, winds, drawn)
+    fig.savefig(folder / "estimate.pdf")
     print(f"saved {folder}", flush=True)
     write.write_paper()
 
@@ -398,7 +423,8 @@ def look():
     write.label_cases(summaries)
     folder = write.GENERATED
     folder.mkdir(parents=True, exist_ok=True)
-    figure_cases(summaries, fields, None, folder / "cases.pdf")
+    fig = figure_cases(summaries, fields, None)
+    fig.savefig(folder / "cases.pdf")
     (folder / "cases_table.tex").write_text(write.cases_table(summaries))
     print(f"wrote cases.pdf and cases_table.tex in {folder}", flush=True)
 

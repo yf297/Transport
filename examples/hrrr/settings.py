@@ -5,11 +5,11 @@ figures of the paper's HRRR section follow.
 """
 
 # Side of each square region, in km.
-SIDE = 420
+SIDE = 450
 # Hours after the first image.
 HOURS = 4
 # Keep every FACTOR-th point of HRRR's 3 km grid.
-FACTOR = 5
+FACTOR = 8
 # The scalar: "water_vapor" or "dewpoint".
 VARIABLE = "water_vapor"
 
@@ -17,10 +17,10 @@ VARIABLE = "water_vapor"
 # for its coordinates), `center` is (longitude, latitude), `date` the first time in UTC and
 # `level` the pressure level in mb. A case can also set its own "side" in km.
 CASES = [
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-16 06:00", "level": 500},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 06:00", "level": 500},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20 06:00", "level": 350},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22 06:00", "level": 350},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-16 02:00", "level": 500},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18 02:00", "level": 500},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20 02:00", "level": 350},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22 02:00", "level": 350},
 ]
 # Positions in CASES of the cases drawn in Figures 1 and 2.
 #FIGURE_CASES = [0, 1, 2]
