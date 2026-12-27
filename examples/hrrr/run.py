@@ -306,12 +306,11 @@ def summarize(result):
 
 
 def draw_wind(ax, wind, time, extent, high, color):
-    """Draw a wind at `time` as arrows of this color, under the time and the scale arrow."""
+    """Draw a wind at `time` as arrows of this color, under the time."""
     plot._map(ax, wind.points.proj, extent)
     XY, UV = plot._frame(wind, time)
     rows = plot._arrow_rows(XY, wind.points.grid, extent)
-    arrows = plot._draw_arrows(ax, XY[rows], UV[rows], extent, high, color)
-    plot._draw_key(ax, arrows, extent, high, wind.units)
+    plot._draw_arrows(ax, XY[rows], UV[rows], extent, high, color)
     ax.text(0, plot._TITLE_HEIGHT, wind.points.time_label(time), transform=ax.transAxes)
 
 
@@ -373,7 +372,7 @@ def figure_cases(summaries, fields, estimates, path):
                 fontweight="semibold",
             )
         # The names of the columns of arrows, in bold above the first row. The gap, in
-        # points, leaves room for the line with the time and the scale arrow.
+        # points, leaves room for the line with the time.
         for ax, name in zip(axes[0, 2:], ("HRRR wind", "Estimate")):
             ax.set_title(name, fontsize=plot._STYLE["font.size"], fontweight="semibold", pad=14)
         # Labels only on the outer edges.

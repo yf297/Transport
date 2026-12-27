@@ -34,12 +34,8 @@ _MAP = {
 _ARROW_COLOR = "#22d3ee"
 # The width of an arrow's shaft, as a fraction of the panel's width.
 _ARROW_WIDTH = 0.0051
-# The reference arrow sits on the white page, so it is drawn dark.
-_KEY_COLOR = "#14213d"
-# A title starts this far above its panel, as a fraction of the panel's height, and the
-# reference arrow is level with the middle of its letters.
+# A title starts this far above its panel, as a fraction of the panel's height.
 _TITLE_HEIGHT = 1.03
-_KEY_HEIGHT = 1.055
 # About this many arrows fit across the longer side of a panel.
 _ARROWS_ACROSS = 11
 # Streamlines start on an even grid of seeds, this many per side and this far in from the
@@ -80,8 +76,7 @@ def samples(*shown, times=(0, -1), titles=None, extent=None, across="times", str
     `across` says what goes from left to right, "times" or "samples", and the other goes
     from top to bottom. A scalar must be on a regular grid and is an image. Scalars with
     the same units share one color scale and one color bar. Velocities are arrows whose
-    length is the square root of the speed, with one arrow in the title line of each panel
-    for the scale.
+    length is the square root of the speed, on one scale for all the panels.
     With `streamlines`, a velocity on a regular grid is instead drawn as streamlines, wider
     and lighter where it is faster, with a color bar for the speed. `times` is one frame
     number of the first sample or several, where 0 is the first time and -1 the last, and
@@ -356,8 +351,7 @@ def _draw_time(axes, shown, time, titles, extent, scales, high_speed):
         ax = axes[row]
         title = sample.points.time_label(time)
         if titles is not None:
-            # The name goes above the time, which shares its line with the scale arrow.
-            title = f"{titles[row]}\n{title}"
+            title = f"{titles[row]}, {title}"
         text = ax.text(0, _TITLE_HEIGHT, title, transform=ax.transAxes)
         drawn.append(text)
         if not isinstance(sample, VelocitySample):
@@ -367,7 +361,6 @@ def _draw_time(axes, shown, time, titles, extent, scales, high_speed):
             rows = _arrow_rows(XY, sample.points.grid, extent)
             arrows = _draw_arrows(ax, XY[rows], UV[rows], extent, high_speed, _ARROW_COLOR)
             drawn.append(arrows)
-            drawn.append(_draw_key(ax, arrows, extent, high_speed, sample.units))
         else:
             drawn.extend(_draw_streamlines(ax, sample, time, extent, scales[row]))
     return drawn
@@ -527,32 +520,6 @@ def _draw_arrows(ax, XY, UV, extent, high_speed, color):
         headlength=6,
         headaxislength=5,
         zorder=3,
-    )
-
-
-def _draw_key(ax, arrows, extent, high_speed, units):
-    """Draw the arrow that shows the scale of `arrows`, in the title line, and return it.
-
-    It points right and ends at the right edge of the panel, with its speed to its left.
-    """
-    reference = float(f"{high_speed:.1g}")
-    label = f"{reference:g}"
-    if units is not None:
-        label = f"{reference:g} {units}"
-    left, right, bottom, top = extent
-    # The length of the arrow, as a fraction of the panel's width.
-    length = 1.1 * _arrow_spacing(extent) * np.sqrt(reference / high_speed) / (right - left)
-    return ax.quiverkey(
-        arrows,
-        1 - length,
-        _KEY_HEIGHT,
-        np.sqrt(reference),
-        label,
-        # The arrow starts at the place given, and its label is left of that.
-        labelpos="W",
-        labelsep=0.04,
-        coordinates="axes",
-        color=_KEY_COLOR,
     )
 
 
