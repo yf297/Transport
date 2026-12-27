@@ -1,11 +1,15 @@
 """Settings of the HRRR example: the cases, the model and the fits.
 
-This is the only file to edit between runs. `run.py` reads it, and the numbers, tables and
-figures of the paper's HRRR section follow.
+This is the only file to edit between runs. `run.py` and `compare.py` read it, and the
+numbers, tables and figures of the paper's HRRR section follow. Each part says what to run
+again after changing it.
 """
 
+# ----------------------------------------------------------------------------- data
+# After a change here, run `run.py` and then `compare.py`.
+
 # Side of each square region, in km.
-SIDE = 420
+SIDE = 400
 # Pressure level of every case, in mb.
 LEVEL = 450
 # Hour of the first image of every case, in UTC.
@@ -36,7 +40,10 @@ CASES = [
 #FIGURE_CASES = [0, 1, 2]
 FIGURE_CASES = list(range(len(CASES)))
 
-SEED = 0
+# ----------------------------------------------------------------------------- transport fit
+# After a change here, run `run.py` and then `compare.py`. `compare.py` alone would still
+# run, on the old fit.
+
 FLOW = {"hidden": 48, "depth": 4, "n_blocks": 4}
 MODEL = {
     "smoothness": 1.5,
@@ -55,6 +62,10 @@ FIT = {
     "lr_noise": 0.01,
     "log_every": 150,
 }
+
+# ----------------------------------------------------------------------------- comparison
+# After a change here, run only `compare.py`.
+
 # `bandwidth_km` is the width of the kernel that smooths the window estimates.
 DRIFT = {
     "window_km": 120,
@@ -67,4 +78,9 @@ DRIFT = {
 # TV-L1 is fit with each of these weights of matching the images, and the one with the
 # lowest RMSE on the common set is kept for each case.
 OPTICAL_FLOW = {"attachments": [10, 15, 25, 30, 35, 40, 45, 50]}
+
+# ----------------------------------------------------------------------------- both steps
+# `run.py` and `compare.py` both use these.
+
+SEED = 0
 DEVICE = "cuda"
