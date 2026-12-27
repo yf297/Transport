@@ -21,9 +21,10 @@ class Drift:
     `window_length` and `stride`, the distance between centers, are in the length units of
     the points and are rounded to whole grid steps. `smoothness` is 0.5, 1.5 or 2.5.
 
-    After `fit`, `velocity` is the smoothed sample at the centers, `velocity_raw` the one
-    before smoothing and `variance (N, 2)` the variance of each raw component. The first
-    and last times and half a window along each edge have no estimate.
+    After `fit`, `velocity_raw` is the sample of the window estimates at the centers and
+    `variance (N, 2)` the variance of each of its components. `smooth` then sets
+    `velocity`, the smoothed sample. The first and last times and half a window along each
+    edge have no estimate.
     """
 
     def __init__(self, scalar, window_length, stride, smoothness=1.5):
@@ -35,8 +36,8 @@ class Drift:
         self.half_width = round(window_length / (2 * self.spacing))
         self.center_step = max(1, round(stride / self.spacing))
 
-    def fit(self, bandwidth, max_steps=200, lr=0.05, chunk=512, device="cpu"):
-        """Fit every window, `chunk` windows at a time, then smooth with `bandwidth`.
+    def fit(self, max_steps=200, lr=0.05, chunk=512, device="cpu"):
+        """Fit every window, `chunk` windows at a time.
 
         Every window takes `max_steps` steps of Adam at learning rate `lr`.
         """
@@ -84,7 +85,6 @@ class Drift:
 
         unusable = self.variance.isinf().any(dim=-1).sum().item()
         print(f"{unusable} windows have no positive definite Fisher information", flush=True)
-        self.smooth(bandwidth)
 
     def smooth(self, bandwidth):
         """Set `velocity` to `velocity_raw` smoothed with a Gaussian kernel `bandwidth` wide.
@@ -112,7 +112,6 @@ class Drift:
             average[denominator == 0] = float("nan")
             smoothed.append(average)
         UV = torch.stack(smoothed, dim=-1).flatten(0, 2)
-        self.bandwidth = bandwidth
         self.velocity = self.velocity_raw.replace(self.points, UV)
         missing = UV.isnan().any(dim=-1).sum().item()
         print(f"{missing} centers have no velocity after smoothing", flush=True)
@@ -169,14 +168,14 @@ def _window_rows(grid, half_width, center_step):
     """Return the rows of the windows, the rows of their centers and the centers' grid.
 
     A center is a grid point with a full window around it: `half_width` points on each
-    side in x and y, and one time before and one after. The centers are every
-    `center_step`-th such point along x and y, at every time. The windows are
-    `(n_windows, n_points)` and the centers' grid is (n_times, n_y, n_x).
+    side in x and y, and one time before and one after. Along x and y the centers are
+    those of `_center_positions`, at every time. The windows are `(n_windows, n_points)`
+    and the centers' grid is (n_times, n_y, n_x).
     """
     n_t, n_y, n_x = grid
     t = torch.arange(1, n_t - 1)
-    y = torch.arange(half_width, n_y - half_width, center_step)
-    x = torch.arange(half_width, n_x - half_width, center_step)
+    y = _center_positions(n_y, half_width, center_step)
+    x = _center_positions(n_x, half_width, center_step)
     t_index, y_index, x_index = torch.meshgrid(t, y, x, indexing="ij")
     # The row of grid point (t, y, x), with x varying fastest.
     centers = (t_index * n_y * n_x + y_index * n_x + x_index).reshape(-1)
@@ -187,6 +186,19 @@ def _window_rows(grid, half_width, center_step):
     windows = centers[:, None] + offsets[None, :]
     centers_grid = (len(t), len(y), len(x))
     return windows, centers, centers_grid
+
+
+def _center_positions(n_side, half_width, center_step):
+    """Return the grid positions of the centers along a side of `n_side` points.
+
+    They are every `center_step`-th point, counted from the middle of the side, with
+    `half_width` points on each side. Windows of every size then have their centers on
+    the same points, and a larger window only loses those nearest the edges.
+    """
+    first = (n_side // 2) % center_step
+    positions = torch.arange(first, n_side, center_step)
+    inside = (positions >= half_width) & (positions < n_side - half_width)
+    return positions[inside]
 
 
 def _window_scales(Z):

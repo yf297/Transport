@@ -37,31 +37,58 @@ FEWEST_POINTS = 30
 # ----------------------------------------------------------------------------- fits
 
 
-def fit_drift(scalar):
-    """Fit the drift model to one case.
+def fit_drift(data):
+    """Fit the drift model to one case with each window of the settings, and keep the best.
 
-    Return (velocity, info): the smoothed velocities at the window centers, and the window
-    sizes and the bandwidth the paper uses.
+    Each fit is smoothed with each bandwidth of the settings, and the best pair has the
+    lowest RMSE against the HRRR wind. This choice uses the HRRR wind, so it favors the
+    drift model. Every pair is compared at the centers of the largest window, which every
+    window has. The estimate kept, at those centers, and what the paper says of it are
+    added to the case.
     """
-    drift = transport.Drift(
-        scalar,
-        window_length=settings.DRIFT["window_km"] * KM,
-        stride=settings.DRIFT["stride_km"] * KM,
-        smoothness=settings.DRIFT["smoothness"],
-    )
-    drift.fit(
-        bandwidth=settings.DRIFT["bandwidth_km"] * KM,
-        max_steps=settings.DRIFT["max_steps"],
-        chunk=settings.DRIFT["chunk"],
-        device=settings.DEVICE,
-    )
-    info = {
-        "half_width": drift.half_width,
-        "spacing_km": drift.spacing / KM,
-        "center_step": drift.center_step,
-        "bandwidth_km": drift.bandwidth / KM,
-    }
-    return drift.velocity, info
+    # The largest window comes first, since its centers are where the others are compared.
+    windows = sorted(settings.DRIFT["windows_km"], reverse=True)
+    tried = []
+    lowest = math.inf
+    for window in windows:
+        drift = transport.Drift(
+            data["scalar"],
+            window_length=window * KM,
+            stride=settings.DRIFT["stride_km"] * KM,
+            smoothness=settings.DRIFT["smoothness"],
+        )
+        drift.fit(
+            max_steps=settings.DRIFT["max_steps"],
+            chunk=settings.DRIFT["chunk"],
+            device=settings.DEVICE,
+        )
+        # The side of the window after rounding to grid steps, which the paper gives.
+        window_km = 2 * drift.half_width * drift.spacing / KM
+        tried.append(window_km)
+        if window == windows[0]:
+            common = drift.points
+            truth = data["wind"].at(common).values.numpy()
+        for bandwidth in settings.DRIFT["bandwidths_km"]:
+            drift.smooth(bandwidth * KM)
+            estimate = drift.velocity.at(common)
+            rmse = run._rmse(estimate.values.numpy() - truth)
+            print(
+                f"{data['key']}: drift with window {window_km:g} km and bandwidth "
+                f"{bandwidth:g} km, RMSE {rmse:.2f}",
+                flush=True,
+            )
+            if rmse < lowest:
+                lowest = rmse
+                data["drift"] = estimate
+                data["drift_info"] = {
+                    "window_km": window_km,
+                    "bandwidth_km": bandwidth,
+                    "spacing_km": drift.spacing / KM,
+                    "center_step": drift.center_step,
+                }
+    # The windows and bandwidths tried, smallest first, for the paper.
+    data["drift_info"]["windows_km"] = sorted(tried)
+    data["drift_info"]["bandwidths_km"] = sorted(settings.DRIFT["bandwidths_km"])
 
 
 def fit_optical_flow(data):
@@ -92,8 +119,8 @@ def fit_optical_flow(data):
 def common_winds(data):
     """Return the common set of one fitted case, and the winds on it.
 
-    The common set is where every method has an estimate: the window centers of the drift
-    model, or without it the points of optical flow. The winds are `(n, 2)` arrays: the
+    The common set is where every method has an estimate: the centers of the drift model's
+    largest window, or without it the points of optical flow. The winds are `(n, 2)` arrays: the
     HRRR wind, and the estimates of the methods under their keys in `write.METHODS`.
     """
     with_drift = "drift" in data
@@ -258,9 +285,7 @@ def compare(with_drift):
         torch.manual_seed(settings.SEED)
         if with_drift:
             print(f"{data['key']}: drift model", flush=True)
-            drift, drift_info = fit_drift(data["scalar"])
-            data["drift"] = drift
-            data["drift_info"] = drift_info
+            fit_drift(data)
         # Optical flow comes last, because its attachment is chosen on the common set,
         # which the drift model sets.
         fit_optical_flow(data)

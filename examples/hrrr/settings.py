@@ -9,7 +9,7 @@ again after changing it.
 # After a change here, run `run.py` and then `compare.py`.
 
 # Side of each square region, in km.
-SIDE = 400
+SIDE = 420
 # Pressure level of every case, in mb.
 LEVEL = 450
 # Hour of the first image of every case, in UTC.
@@ -66,11 +66,13 @@ FIT = {
 # ----------------------------------------------------------------------------- comparison
 # After a change here, run only `compare.py`.
 
-# `bandwidth_km` is the width of the kernel that smooths the window estimates.
+# The drift model is fit with each of these window sides, and each fit is smoothed with a
+# kernel of each of these widths. The pair with the lowest RMSE at the centers of the
+# largest window, which are the common set, is kept for each case.
 DRIFT = {
-    "window_km": 120,
-    "stride_km": 30,
-    "bandwidth_km": 12,
+    "windows_km": [144, 192],
+    "stride_km": 24,
+    "bandwidths_km": [6, 24, 48],
     "smoothness": 1.5,
     "max_steps": 100,
     "chunk": 64,

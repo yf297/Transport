@@ -73,10 +73,9 @@ ORDINALS = [
 ]
 # The commands of the drift model's numbers.
 DRIFT_COMMANDS = [
-    "WindowPoints",
-    "WindowWidth",
+    "Windows",
+    "Bandwidths",
     "Stride",
-    "Bandwidth",
     "CommonDrift",
     "DriftSlowest",
     "DriftFastest",
@@ -340,11 +339,12 @@ def comparison_numbers(summaries, settings):
         return text
     drift = first["drift_info"]
     stride = drift["center_step"] * drift["spacing_km"]
-    bandwidths = [s["drift_info"]["bandwidth_km"] for s in summaries]
-    text += _command("WindowPoints", 2 * drift["half_width"] + 1)
-    text += _command("WindowWidth", f"{2 * drift['half_width'] * drift['spacing_km']:g}")
+    # The windows and the bandwidths that were tried, in km.
+    windows = [f"{value:g}" for value in drift["windows_km"]]
+    bandwidths = [f"{value:g}" for value in drift["bandwidths_km"]]
+    text += _command("Windows", ", ".join(windows))
+    text += _command("Bandwidths", ", ".join(bandwidths))
     text += _command("Stride", f"{stride:g}")
-    text += _command("Bandwidth", span(bandwidths, 0))
     text += _command("CommonDrift", span([s["common_rmse"]["drift"] for s in summaries], 2))
     text += _command("DriftSlowest", f"{slowest['common_rmse']['drift']:.2f}")
     text += _command("DriftFastest", f"{fastest['common_rmse']['drift']:.2f}")
@@ -457,7 +457,8 @@ def _methods(summaries):
 def compare_table(summaries):
     """Return the table of RMS wind and RMSE on the common set, the lowest RMSE in bold.
 
-    The last column is the attachment that was kept for TV-L1.
+    The last columns are what was kept for each case: the attachment of TV-L1 and, if the
+    drift model was fit, its window and its bandwidth in km.
     """
     methods = _methods(summaries)
     head = [_first_column(summaries), "RMS"]
@@ -467,6 +468,11 @@ def compare_table(summaries):
         align += "c"
     head.append("$\\lambda$")
     align += "c"
+    with_drift = "drift_info" in summaries[0]
+    if with_drift:
+        head.append("$w$")
+        head.append("$b$")
+        align += "cc"
 
     rows = []
     for i, s in enumerate(summaries):
@@ -478,6 +484,9 @@ def compare_table(summaries):
                 value = _bold(value)
             cells.append(value)
         cells.append(f"{s['attachment']:g}")
+        if with_drift:
+            cells.append(f"{s['drift_info']['window_km']:g}")
+            cells.append(f"{s['drift_info']['bandwidth_km']:g}")
         rows.append(" & ".join(cells) + " \\\\")
     return _tabular(align, head, "\n".join(rows))
 
