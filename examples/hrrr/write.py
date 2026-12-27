@@ -77,6 +77,7 @@ DRIFT_COMMANDS = [
     "Windows",
     "Bandwidths",
     "Stride",
+    "StridePoints",
     "CommonDrift",
 ]
 HEADER = "% Written by examples/hrrr/write.py. Do not edit: run the script again.\n"
@@ -338,6 +339,7 @@ def comparison_numbers(summaries, settings):
     text += _command("Windows", ", ".join(windows))
     text += _command("Bandwidths", ", ".join(bandwidths))
     text += _command("Stride", f"{stride:g}")
+    text += _command("StridePoints", word(drift["center_step"]))
     text += _command("CommonDrift", span([s["common_rmse"]["drift"] for s in summaries], 2))
     return text
 
@@ -465,22 +467,24 @@ def _methods(summaries):
 def compare_table(summaries):
     """Return the table of RMS wind and RMSE on the common set, the lowest RMSE in bold.
 
-    The last columns are what was kept for each case: the attachment of TV-L1 and, if the
-    drift model was fit, its window and its bandwidth in km.
+    Beside the RMSE of TV-L1 and of the drift model, a narrow column in smaller type holds
+    in parentheses what was kept for each case: the attachment of TV-L1, and the window
+    and the bandwidth of the drift model in km.
     """
     methods = _methods(summaries)
+    # A column of settings: close to the RMSE on its left, and in smaller type.
+    setting = "@{\\hspace{0.4em}}>{\\scriptsize}l"
     head = [_first_column(summaries), "RMS"]
     align = "lc"
-    for _, label in methods:
+    for key, label in methods:
         head.append(label)
         align += "c"
-    head.append("$\\lambda$")
-    align += "c"
-    with_drift = "drift_info" in summaries[0]
-    if with_drift:
-        head.append("$w$")
-        head.append("$b$")
-        align += "cc"
+        if key == "of":
+            head.append("($\\lambda$)")
+            align += setting
+        if key == "drift":
+            head.append("($w$, $b$)")
+            align += setting
 
     rows = []
     for i, s in enumerate(summaries):
@@ -491,10 +495,11 @@ def compare_table(summaries):
             if key == best:
                 value = _bold(value)
             cells.append(value)
-        cells.append(f"{s['attachment']:g}")
-        if with_drift:
-            cells.append(f"{s['drift_info']['window_km']:g}")
-            cells.append(f"{s['drift_info']['bandwidth_km']:g}")
+            if key == "of":
+                cells.append(f"({s['attachment']:g})")
+            if key == "drift":
+                drift = s["drift_info"]
+                cells.append(f"({drift['window_km']:g}, {drift['bandwidth_km']:g})")
         rows.append(" & ".join(cells) + " \\\\")
     return _tabular(align, head, "\n".join(rows))
 

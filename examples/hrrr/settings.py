@@ -13,11 +13,11 @@ SIDE = 420
 # Pressure level of every case, in mb.
 LEVEL = 400
 # Hour of the first image of every case, in UTC.
-START_HOUR = 6
+START_HOUR = 8
 # Hours after the first image.
 HOURS = 4
 # Keep every FACTOR-th point of HRRR's 3 km grid.
-FACTOR = 5
+FACTOR = 4
 # The scalar: "water_vapor" or "dewpoint".
 VARIABLE = "dewpoint"
 
@@ -25,10 +25,10 @@ VARIABLE = "dewpoint"
 # for its coordinates), `center` is (longitude, latitude) and `date` the day. A case can
 # also set its own "side" in km.
 CASES = [
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17"},
-#    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-19"},
- #   {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-21"},
-    #{"place": "South Carolina", "center": (-82, 35), "date": "2024-09-21"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-19"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-21"},
 
 
 
@@ -37,8 +37,8 @@ CASES = [
 
 ]
 # Positions in CASES of the cases drawn in Figure 1. Every other figure draws all cases.
-#FIGURE_CASES = [0, 1, 2]
-FIGURE_CASES = list(range(len(CASES)))
+FIGURE_CASES = [0, 3]
+#FIGURE_CASES = list(range(len(CASES)))
 
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `run.py` and then `compare.py`. `compare.py` alone would still
@@ -51,7 +51,7 @@ MODEL = {
     "time_lengthscale_hours": 12,
     # Starting noise variance, as a fraction of the variance.
     "noise_fraction": 0.01,
-    "lengthscale_per_side": 8,
+    "lengthscale_per_side": 1,
 }
 FIT = {
     # None fits all the points at every step. A number fits that many random points.
