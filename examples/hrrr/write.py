@@ -18,8 +18,6 @@ and from the comparison of `compare.py`:
 
     comparison_numbers.tex   the commands of the comparison, such as \hrrrBestAmong
     compare_table.tex        the table of the comparison
-    speed_error.pdf          its two figures
-    rmse_against_rms.pdf
 
 The comparison is written only if it was made from the saved fit. After a new fit, its
 files in the paper stay as they were until `compare.py` has run.
@@ -32,8 +30,6 @@ import shutil
 from collections import Counter
 from pathlib import Path
 
-import matplotlib
-import matplotlib.pyplot as plt
 
 REPO = Path(__file__).resolve().parents[2]
 RESULTS = REPO / "results" / "hrrr"
@@ -46,7 +42,6 @@ SCALAR_FULL_NAMES = {
     "dewpoint": "dew point temperature",
 }
 METHODS = (("of", "TV-L1"), ("drift", "Drift"), ("tr", "Transport"))
-METHOD_COLORS = {"of": "#00b894", "drift": "#f47230", "tr": "#257de0"}
 NUMBER_WORDS = [
     "zero",
     "one",
@@ -83,8 +78,6 @@ DRIFT_COMMANDS = [
     "Bandwidths",
     "Stride",
     "CommonDrift",
-    "DriftSlowest",
-    "DriftFastest",
 ]
 HEADER = "% Written by examples/hrrr/write.py. Do not edit: run the script again.\n"
 
@@ -331,16 +324,6 @@ def comparison_numbers(summaries, settings):
     )
     attachments = [f"{value:g}" for value in settings["OPTICAL_FLOW"]["attachments"]]
     text += _command("Attachments", ", ".join(attachments))
-    text += _command("SpeedBin", f"{settings['SPEED_BIN']:g}")
-    text += _command("FewestPoints", settings["FEWEST_POINTS"])
-    # The slowest and the fastest case, by the RMS of the HRRR wind on the common set.
-    by_speed = sorted(summaries, key=_rms_common)
-    slowest = by_speed[0]
-    fastest = by_speed[-1]
-    text += _command("SlowestCase", slowest["phrase"])
-    text += _command("FastestCase", fastest["phrase"])
-    text += _command("TransportSlowest", f"{slowest['common_rmse']['tr']:.2f}")
-    text += _command("TransportFastest", f"{fastest['common_rmse']['tr']:.2f}")
 
     text += "\n% The drift model. In a run without it, each of its numbers is a dash.\n"
     if "drift_info" not in first:
@@ -356,14 +339,7 @@ def comparison_numbers(summaries, settings):
     text += _command("Bandwidths", ", ".join(bandwidths))
     text += _command("Stride", f"{stride:g}")
     text += _command("CommonDrift", span([s["common_rmse"]["drift"] for s in summaries], 2))
-    text += _command("DriftSlowest", f"{slowest['common_rmse']['drift']:.2f}")
-    text += _command("DriftFastest", f"{fastest['common_rmse']['drift']:.2f}")
     return text
-
-
-def _rms_common(summary):
-    """Return the RMS of the HRRR wind on the common set, to sort the cases by."""
-    return summary["rms_common"]
 
 
 # ----------------------------------------------------------------------------- tables
@@ -433,6 +409,7 @@ def fit_table(summaries):
     """Return the table of fitted parameters, RMS wind and RMSE, two rows per case.
 
     The second row of a case is its fit with the lengthscale of time fixed at infinity.
+    The lower RMSE of the two is in bold, and a line divides the cases.
     """
     head = [
         _first_column(summaries),
@@ -446,23 +423,31 @@ def fit_table(summaries):
 
     rows = []
     for i, s in enumerate(summaries):
+        pure = s["pure"]
+        rmse = f"{s['rmse']:.2f}"
+        pure_rmse = f"{pure['rmse']:.2f}"
+        if s["rmse"] < pure["rmse"]:
+            rmse = _bold(rmse)
+        else:
+            pure_rmse = _bold(pure_rmse)
+        if i > 0:
+            rows.append("\\midrule")
         cells = [
             _first_cell(summaries, i),
             physical(s["sigma"] ** 2),
             f"{s['time_lengthscale_hours']:.1f}",
             power_of_ten(s["noise_variance"]),
             f"{s['rms']:.2f}",
-            f"{s['rmse']:.2f}",
+            rmse,
         ]
         rows.append(" & ".join(cells) + " \\\\")
-        pure = s["pure"]
         cells = [
             "",
             physical(pure["sigma"] ** 2),
             "$\\infty$",
             power_of_ten(pure["noise_variance"]),
             "",
-            f"{pure['rmse']:.2f}",
+            pure_rmse,
         ]
         rows.append(" & ".join(cells) + " \\\\")
     return _tabular(align, head, "\n".join(rows))
@@ -514,54 +499,6 @@ def compare_table(summaries):
     return _tabular(align, head, "\n".join(rows))
 
 
-# ----------------------------------------------------------------------------- figure
-
-
-def figure_rmse_against_rms(summaries, path):
-    """Draw the RMSE on the common set against the RMS wind there, one line per method.
-
-    Each point is a case.
-    """
-    methods = _methods(summaries)
-    # The cases from the slowest wind to the fastest.
-    pairs = sorted((s["rms_common"], i) for i, s in enumerate(summaries))
-    rms = [value for value, _ in pairs]
-    order = [i for _, i in pairs]
-    style = {
-        "font.size": 7.5,
-        "xtick.labelsize": 6.5,
-        "ytick.labelsize": 6.5,
-        "legend.fontsize": 6.5,
-        "axes.spines.top": False,
-        "axes.spines.right": False,
-    }
-    with matplotlib.rc_context(style):
-        fig, ax = plt.subplots(figsize=(3.6, 2.75), layout="constrained")
-        top = 0.0
-        for key, label in methods:
-            values = [summaries[i]["common_rmse"][key] for i in order]
-            top = max(top, max(values))
-            ax.plot(
-                rms,
-                values,
-                color=METHOD_COLORS[key],
-                lw=1.3,
-                marker="o",
-                markersize=4.6,
-                markeredgecolor="white",
-                markeredgewidth=0.6,
-                label=label,
-            )
-        ax.set_xlim(0, max(rms) * 1.08)
-        ax.set_ylim(0, top * 1.4)
-        ax.set_xlabel(f"RMS of the HRRR wind ({summaries[0]['wind_units']})")
-        ax.set_ylabel(f"RMSE ({summaries[0]['wind_units']})")
-        ax.grid(axis="y", color="#e6e6e6", lw=0.6)
-        ax.legend(frameon=False, loc="upper left")
-        fig.savefig(path)
-        plt.close(fig)
-
-
 # ----------------------------------------------------------------------------- write
 
 
@@ -608,8 +545,6 @@ def write_paper():
     text = comparison_numbers(summaries, comparison["settings"])
     (GENERATED / "comparison_numbers.tex").write_text(text)
     (GENERATED / "compare_table.tex").write_text(compare_table(summaries))
-    shutil.copyfile(folder / "speed_error.pdf", GENERATED / "speed_error.pdf")
-    figure_rmse_against_rms(summaries, GENERATED / "rmse_against_rms.pdf")
     print(f"wrote the comparison in {GENERATED} from {folder}")
 
 

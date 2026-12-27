@@ -25,10 +25,10 @@ VARIABLE = "dewpoint"
 # for its coordinates), `center` is (longitude, latitude) and `date` the day. A case can
 # also set its own "side" in km.
 CASES = [
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18"},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-19"},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20"},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-21"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17"},
+#    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-19"},
+ #   {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-21"},
+    #{"place": "South Carolina", "center": (-82, 35), "date": "2024-09-21"},
 
 
 
@@ -37,8 +37,8 @@ CASES = [
 
 ]
 # Positions in CASES of the cases drawn in Figure 1. Every other figure draws all cases.
-FIGURE_CASES = [0, 1, 2]
-#FIGURE_CASES = list(range(len(CASES)))
+#FIGURE_CASES = [0, 1, 2]
+FIGURE_CASES = list(range(len(CASES)))
 
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `run.py` and then `compare.py`. `compare.py` alone would still

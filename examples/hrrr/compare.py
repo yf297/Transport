@@ -5,8 +5,8 @@
 
 This is the second step, after `run.py`. It loads the cases again, reads the estimates of
 the transport model that `run.py` saved in results/hrrr, fits the other methods, and saves
-the comparison in comparison.json and one figure. `write.py` then writes the numbers, the
-table and the figures of the comparison into the paper's HRRR section.
+the comparison in comparison.json. `write.py` then writes the numbers and the table of the
+comparison into the paper's HRRR section.
 
 settings.py must still hold the cases and the grid of the saved fit.
 
@@ -18,21 +18,13 @@ import argparse
 import json
 import math
 
-import matplotlib
-import matplotlib.pyplot as plt
-import numpy as np
 import torch
 
 import run
 import settings
 import transport
 import write
-from transport import KM, plot
-
-# The figure groups the points by the HRRR wind speed, in bins this wide, in the units of
-# the wind. A bin with fewer points than FEWEST_POINTS is not drawn.
-SPEED_BIN = 2.5
-FEWEST_POINTS = 30
+from transport import KM
 
 # ----------------------------------------------------------------------------- fits
 
@@ -137,19 +129,6 @@ def common_winds(data):
     return common, truth, estimates
 
 
-def common_speeds(data):
-    """Return the speed of each wind at every point of the common set of one fitted case.
-
-    The result has one array per wind: "hrrr" for the HRRR wind, and each method's key for
-    its estimate.
-    """
-    common, truth, estimates = common_winds(data)
-    speeds = {"hrrr": np.hypot(truth[:, 0], truth[:, 1])}
-    for key, values in estimates.items():
-        speeds[key] = np.hypot(values[:, 0], values[:, 1])
-    return speeds
-
-
 def summarize(data):
     """Return the numbers the paper uses for the comparison of one case."""
     common, truth, estimates = common_winds(data)
@@ -167,93 +146,6 @@ def summarize(data):
     if "drift" in data:
         summary["drift_info"] = data["drift_info"]
     return summary
-
-
-# ----------------------------------------------------------------------------- figure
-
-
-def binned_quartiles(x, y):
-    """Return the quartiles of y in each bin of x, as (centers, quartiles).
-
-    The bins are `SPEED_BIN` wide and start at zero. `centers` holds the middle of each
-    bin, and `quartiles (n_bins, 3)` the 25th, 50th and 75th percentiles of the y of its
-    points. A bin with fewer than `FEWEST_POINTS` points has NaN, so nothing is drawn there.
-    """
-    n_bins = math.floor(x.max() / SPEED_BIN) + 1
-    bin_of_point = np.floor(x / SPEED_BIN)
-    centers = SPEED_BIN * (np.arange(n_bins) + 0.5)
-    quartiles = np.full((n_bins, 3), np.nan)
-    for number in range(n_bins):
-        inside = y[bin_of_point == number]
-        if len(inside) >= FEWEST_POINTS:
-            quartiles[number] = np.percentile(inside, (25, 50, 75))
-    return centers, quartiles
-
-
-def figure_speed_error(summaries, speeds):
-    """Draw the error of each method's speed against the HRRR wind speed, one panel per case.
-
-    `speeds` holds what `common_speeds` returns for every case. The points are those of
-    the common set, in space and time, in bins of the HRRR wind speed. Over the points of
-    each bin, each method has the median of its estimated speed minus the HRRR speed as a
-    line with markers, and a band from the 25th to the 75th percentile. On the dotted line
-    the speeds are equal. The colors are those of the figure of the RMSE. Return the
-    figure.
-    """
-    methods = write._methods(summaries)
-    columns = len(summaries)
-    with matplotlib.rc_context(plot._STYLE):
-        fig, axes = plt.subplots(
-            1,
-            columns,
-            figsize=(plot._PANEL_WIDTH * columns, plot._PANEL_HEIGHT),
-            sharey=True,
-            squeeze=False,
-            layout="constrained",
-        )
-        for col in range(columns):
-            ax = axes[0, col]
-            x = speeds[col]["hrrr"]
-            for key, name in methods:
-                error = speeds[col][key] - x
-                color = write.METHOD_COLORS[key]
-                # The points where the method has no estimate are left out.
-                known = ~np.isnan(error)
-                centers, quartiles = binned_quartiles(x[known], error[known])
-                ax.fill_between(
-                    centers,
-                    quartiles[:, 0],
-                    quartiles[:, 2],
-                    color=color,
-                    alpha=0.2,
-                    linewidth=0,
-                )
-                ax.plot(
-                    centers,
-                    quartiles[:, 1],
-                    color=color,
-                    linewidth=1.2,
-                    marker="o",
-                    markersize=2.5,
-                    label=name,
-                )
-            ax.axhline(0, color="#888888", linewidth=0.7, linestyle=":")
-            ax.set_title(
-                summaries[col]["label"],
-                fontsize=plot._STYLE["font.size"],
-                fontweight="semibold",
-            )
-            # The borders and the grid are as in the figure of the RMSE.
-            ax.spines[["top", "right"]].set_visible(False)
-            ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
-        # One legend, in the first panel, where Matplotlib finds the most room.
-        axes[0, 0].legend(frameon=False, loc="best", fontsize=plot._STYLE["xtick.labelsize"])
-        units = summaries[0]["wind_units"]
-        fig.supxlabel(f"HRRR wind speed ({units})", fontsize=plot._STYLE["font.size"])
-        # On two lines, because one line is longer than the panel is tall.
-        axes[0, 0].set_ylabel(f"Estimated minus\nHRRR speed ({units})")
-        plt.close(fig)
-    return fig
 
 
 # ----------------------------------------------------------------------------- compare
@@ -274,7 +166,6 @@ def compare(with_drift):
     estimates = torch.load(folder / "estimates.pt")
 
     summaries = []
-    speeds = []
     for case in settings.CASES:
         data = run.load_case(case)
         wind = data["wind"]
@@ -290,27 +181,17 @@ def compare(with_drift):
         # which the drift model sets.
         fit_optical_flow(data)
         summaries.append(summarize(data))
-        speeds.append(common_speeds(data))
 
     # The time of the fit is saved with the comparison, so that `write.py` can tell which
     # fit it was made from.
     saved = {
         "fit_time": fit["fit_time"],
-        "settings": {
-            "OPTICAL_FLOW": settings.OPTICAL_FLOW,
-            "SPEED_BIN": SPEED_BIN,
-            "FEWEST_POINTS": FEWEST_POINTS,
-        },
+        "settings": {"OPTICAL_FLOW": settings.OPTICAL_FLOW},
         "cases": summaries,
     }
     with open(folder / "comparison.json", "w") as file:
         json.dump(saved, file, indent=2)
 
-    # The figure names the cases and the methods as the paper does.
-    labeled = write.merged(fit["cases"], summaries)
-    write.label_cases(labeled)
-    fig = figure_speed_error(labeled, speeds)
-    fig.savefig(folder / "speed_error.pdf")
     print(f"saved {folder}", flush=True)
     write.write_paper()
 
