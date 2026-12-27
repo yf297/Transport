@@ -14,6 +14,7 @@ estimate.
 """
 
 import argparse
+import datetime
 import sys
 from pathlib import Path
 
@@ -26,7 +27,7 @@ import settings
 import transport
 from transport import HOUR, KM, plot
 
-# The words for numbers and the names of the cases are those of the HRRR example.
+# The words for numbers are those of the HRRR example.
 sys.path.append(str(Path(__file__).resolve().parents[1] / "hrrr"))
 import write as hrrr_write  # noqa: E402
 
@@ -120,6 +121,30 @@ def describe(data):
     }
 
 
+def label_cases(summaries):
+    """Name each case by its day, since the cases are in one region.
+
+    `label` is its name in the figure, the date. `phrase` follows "the cases" in the text,
+    such as "of 18 September 2024".
+    """
+    for summary in summaries:
+        moment = datetime.date.fromisoformat(summary["date"])
+        summary["label"] = summary["date"]
+        summary["phrase"] = f"of {moment.day} {moment:%B %Y}"
+
+
+def phrases(cases):
+    """Return the cases' phrases joined, with their shared first word said once.
+
+    For example "of 18 September 2024 and 27 December 2024".
+    """
+    rests = []
+    for case in cases:
+        first_word, _, rest = case["phrase"].partition(" ")
+        rests.append(rest)
+    return first_word + " " + hrrr_write.join(rests)
+
+
 def numbers(summaries):
     """Return the text of numbers.tex: a command for each number of the cases in the prose."""
     first = summaries[0]
@@ -136,7 +161,7 @@ def numbers(summaries):
     text += _command("GridX", grid[2])
     text += _command("GridY", grid[1])
     text += _command("Spacing", f"{first['spacing_km']:.0f}")
-    text += _command("ShownCases", hrrr_write.phrases(shown))
+    text += _command("ShownCases", phrases(shown))
     return text
 
 
@@ -239,7 +264,7 @@ def run(look):
     if look:
         estimates = None
 
-    hrrr_write.label_cases(summaries)
+    label_cases(summaries)
     GENERATED.mkdir(parents=True, exist_ok=True)
     fig = figure_cases(summaries, fields, estimates)
     fig.savefig(GENERATED / "cases.pdf")

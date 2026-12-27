@@ -11,30 +11,32 @@ again after changing it.
 # Side of each square region, in km.
 SIDE = 420
 # Pressure level of every case, in mb.
-LEVEL = 350
-# Hour of the first image of every case, in UTC.
-START_HOUR = 8
+LEVEL = 400
 # Hours after the first image.
 HOURS = 4
 # Keep every FACTOR-th point of HRRR's 3 km grid.
-FACTOR = 6
+FACTOR = 7
 # The scalar: "water_vapor" or "dewpoint".
 VARIABLE = "dewpoint"
 
-# One region and day per case: `place` names the region in the text and tables (or None
-# for its coordinates), `center` is (longitude, latitude) and `date` the day. A case can
-# also set its own "side" in km.
+# One region, day and hour per case: `place` names the region in the saved results (or
+# None), `center` is (longitude, latitude), `date` the day and `hour` the hour of the first
+# image, in UTC. A case can also set its own "side" in km. The paper names the cases A, B,
+# C and so on, in the order of this list.
 CASES = [
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-17"},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18"},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-19"},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20"},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-21"},
-
-
+    # Beryl, just after landfall around 09 UTC (from memory, approximate).
+    {"place": "Texas", "center": (-96, 28.6), "date": "2024-07-08", "hour": 7},
+    # Debby at landfall around 11 UTC (from memory, approximate).
+    {"place": "Florida", "center": (-83.4, 29.7), "date": "2024-08-05", "hour": 9},
+    # The slow low over the Carolinas, which barely moves.
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18", "hour": 6},
+    # Milton at landfall, at 00 UTC on the 10th.
+    {"place": "Gulf coast of Florida", "center": (-83.1, 27.1), "date": "2024-10-09", "hour": 22},
+    # Milton crossing Florida, at 06 UTC.
+    {"place": "Central Florida", "center": (-81.4, 28.3), "date": "2024-10-10", "hour": 4},
 ]
 # Positions in CASES of the cases drawn in Figure 1. Every other figure draws all cases.
-#FIGURE_CASES = [0, 3]
+#FIGURE_CASES = [0, 1]
 FIGURE_CASES = list(range(len(CASES)))
 
 # ----------------------------------------------------------------------------- transport fit
@@ -42,15 +44,18 @@ FIGURE_CASES = list(range(len(CASES)))
 # run, on the old fit.
 
 # `limit` is the largest Lipschitz constant of a block of the flow.
-FLOW = {"hidden": 48, "depth": 4, "n_blocks": 4, "limit": 0.95}
+FLOW = {"hidden": 48, "depth": 4, "n_blocks": 6, "limit": 0.95}
 MODEL = {
     "smoothness": 1.5,
     "lengthscale_km": 225,
-    "time_lengthscale_hours": 12,
+    "time_lengthscale_hours": 8,
     # Starting noise variance, as a fraction of the variance.
     "noise_fraction": 0.01,
-    "lengthscale_per_side": 1,
+    "lengthscale_per_side": 5,
 }
+# Whether every case is also fit with the lengthscale of time fixed at infinity, the pure
+# transport model. That doubles the time of a run.
+PURE = False
 FIT = {
     # None fits all the points at every step. A number fits that many random points.
     "batch_size": None,

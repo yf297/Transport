@@ -42,8 +42,8 @@ RMS_LINE_COLOR = "#8a8a8a"
 
 
 def case_key(case):
-    """Return a case's name in messages, as in michigan_2024-05-20."""
-    key = case["date"]
+    """Return a case's name in messages, as in michigan_2024-05-20_12utc."""
+    key = f"{case['date']}_{case['hour']:02d}utc"
     if case.get("place"):
         place = case["place"].lower().replace(" ", "_")
         key = f"{place}_{key}"
@@ -89,7 +89,7 @@ def load_case(case):
     name = case_key(case)
     side = case.get("side", settings.SIDE)
     scalar, wind = transport.hrrr.load(
-        date=f"{case['date']} {settings.START_HOUR:02d}:00",
+        date=f"{case['date']} {case['hour']:02d}:00",
         hours=settings.HOURS,
         level=settings.LEVEL,
         center=case["center"],
@@ -187,18 +187,15 @@ def figure_cases(labels, scalars, winds, estimates):
             colorbar = fig.colorbar(scale, ax=axes[row, :2], shrink=0.8, extend="both")
             name = write.SCALAR_NAMES[settings.VARIABLE].capitalize()
             colorbar.set_label(f"{name} ({scalar.units})")
-            # The case's name, in bold, left of the row's y labels. It goes on two lines,
-            # because on one line it is longer than the row is tall and the layout fails.
-            label = labels[row].replace(", ", "\n")
+            # The case's name, in bold, left of the row's y labels.
             axes[row, 0].text(
                 -0.5,
                 0.5,
-                label,
+                f"Case {labels[row]}",
                 transform=axes[row, 0].transAxes,
                 rotation=90,
                 ha="center",
                 va="center",
-                multialignment="center",
                 fontweight="semibold",
             )
         # The names of the columns of arrows, in bold above the first row. The gap, in
@@ -230,26 +227,25 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
 
     `labels`, `winds`, `estimates` and `pure_estimates` hold the name, the HRRR wind, the
     estimate and the estimate of the pure transport model of each case drawn. The RMSE of
-    the pure transport model is a dashed line, and a gray line is the RMS of the HRRR wind
-    at every image. The panels share one axis. Return the figure.
+    the pure transport model is a dashed line, and `pure_estimates` is None when that model
+    was not fit. A gray line is the RMS of the HRRR wind at every image. The panels share
+    one axis. Return the figure.
     """
     columns = len(winds)
-    times = winds[0].points.T.unique().tolist()
-    hours = []
-    for time in times:
-        hours.append(winds[0].points.time_label(time).replace(" UTC", ""))
 
     # The RMS of each case's HRRR wind at each image, and the RMSE of its two estimates.
     wind_curves = []
     curves = []
-    pure_curves = []
-    for wind, estimate, pure_estimate in zip(winds, estimates, pure_estimates):
+    for wind, estimate in zip(winds, estimates):
         error = estimate - wind
-        pure_error = pure_estimate - wind
         wind_curves.append(rms_at_images(wind.speed()))
         curves.append(rms_at_images(error.speed()))
-        pure_curves.append(rms_at_images(pure_error.speed()))
-    top = 1.1 * max(np.max(wind_curves), np.max(curves), np.max(pure_curves))
+    pure_curves = []
+    if pure_estimates is not None:
+        for wind, pure_estimate in zip(winds, pure_estimates):
+            pure_error = pure_estimate - wind
+            pure_curves.append(rms_at_images(pure_error.speed()))
+    top = 1.1 * np.max(wind_curves + curves + pure_curves)
 
     with matplotlib.rc_context(plot.STYLE):
         fig, axes = plt.subplots(
@@ -261,6 +257,11 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
         )
         for col in range(columns):
             ax = axes[0, col]
+            # The clock times of this case's images.
+            points = winds[col].points
+            hours = []
+            for time in points.T.unique().tolist():
+                hours.append(points.time_label(time).replace(" UTC", ""))
             ax.plot(
                 hours,
                 wind_curves[col],
@@ -269,15 +270,16 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
                 marker=".",
                 label="RMS of the HRRR wind",
             )
-            ax.plot(
-                hours,
-                pure_curves[col],
-                color=PURE_LINE_COLOR,
-                linewidth=1.3,
-                linestyle="--",
-                marker=".",
-                label="RMSE, pure transport",
-            )
+            if pure_estimates is not None:
+                ax.plot(
+                    hours,
+                    pure_curves[col],
+                    color=PURE_LINE_COLOR,
+                    linewidth=1.3,
+                    linestyle="--",
+                    marker=".",
+                    label="RMSE, pure transport",
+                )
             ax.plot(
                 hours,
                 curves[col],
@@ -290,9 +292,9 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
             ax.set_xlabel("Time (UTC)")
             ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
             ax.spines[["top", "right"]].set_visible(False)
-            # The case's name, in bold and on two lines as in Figure 1.
+            # The case's name, in bold as in Figure 1.
             ax.set_title(
-                labels[col].replace(", ", "\n"),
+                f"Case {labels[col]}",
                 fontsize=plot.STYLE["font.size"],
                 fontweight="semibold",
             )
@@ -316,7 +318,6 @@ def data_settings():
     return {
         "SIDE": settings.SIDE,
         "LEVEL": settings.LEVEL,
-        "START_HOUR": settings.START_HOUR,
         "HOURS": settings.HOURS,
         "FACTOR": settings.FACTOR,
         "VARIABLE": settings.VARIABLE,
@@ -327,9 +328,10 @@ def data_settings():
 def run():
     """Fit the transport model to every case, save the results and write them into the paper.
 
-    Every case is fit twice: with the settings, and then with the lengthscale of time fixed
-    at infinity, the pure transport model. Figure 1 and `compare.py` use the first fit.
-    Figure 1 draws the cases of FIGURE_CASES, and Figure 2 draws both fits of every case.
+    Every case is fit with the settings. If `settings.PURE`, it is fit again with the
+    lengthscale of time fixed at infinity, the pure transport model. Figure 1 and
+    `compare.py` use the first fit. Figure 1 draws the cases of FIGURE_CASES, and Figure 2
+    draws the fits of every case.
     """
     # Checked before any case is fit, so a wrong position does not cost a whole run.
     for position in settings.FIGURE_CASES:
@@ -355,17 +357,20 @@ def run():
         estimate, fitted = fit_transport(scalar, wind, time_lengthscale_hours)
         summary.update(fitted)
         summary["rmse"] = rmse(estimate, wind)
-        print(f"{name}: pure transport model", flush=True)
-        pure_estimate, pure = fit_transport(scalar, wind, math.inf)
-        pure["rmse"] = rmse(pure_estimate, wind)
-        # Its lengthscale of time is infinite, which a JSON file cannot hold.
-        del pure["time_lengthscale_hours"]
-        summary["pure"] = pure
+        if settings.PURE:
+            print(f"{name}: pure transport model", flush=True)
+            pure_estimate, pure = fit_transport(scalar, wind, math.inf)
+            pure["rmse"] = rmse(pure_estimate, wind)
+            # Its lengthscale of time is infinite, which a JSON file cannot hold.
+            del pure["time_lengthscale_hours"]
+            summary["pure"] = pure
+            pure_estimates.append(pure_estimate)
         summaries.append(summary)
         scalars.append(scalar)
         winds.append(wind)
         estimates.append(estimate)
-        pure_estimates.append(pure_estimate)
+    if not settings.PURE:
+        pure_estimates = None
 
     # The settings are saved with the results: those the paper quotes, so that `write.py`
     # can run later whatever settings.py holds by then, and those of the data, so that

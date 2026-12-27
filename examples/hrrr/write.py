@@ -25,11 +25,9 @@ files in the paper stay as they were until `compare.py` has run.
 The table of the fits is also printed as plain text, to read in the terminal.
 """
 
-import datetime
 import json
 import math
 import shutil
-from collections import Counter
 from pathlib import Path
 
 
@@ -82,6 +80,8 @@ DRIFT_COMMANDS = [
     "StridePoints",
     "CommonDrift",
 ]
+# The names of the cases, in their order.
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 HEADER = "% Written by examples/hrrr/write.py. Do not edit: run the script again.\n"
 
 
@@ -176,60 +176,13 @@ def degrees(center):
 
 
 def label_cases(summaries):
-    """Name each case for the tables, the text and the figures.
+    """Give each case its letter, in the order of the cases: A, B, C and so on.
 
-    `label` is its first cell in a table and its name in a figure: the place when the cases
-    are in different regions (its coordinates when it has no place), else its date.
-    `phrase` follows "the case" in the text: "over Michigan", or "of 18 September 2024" in
-    one region. Places that more than one case has also get the date.
+    The letter is the case's `label`: its name in the tables, the text and the figures.
+    The table of the cases gives the date of each letter.
     """
-    several_regions = not _one_region(summaries)
-    for s in summaries:
-        moment = datetime.date.fromisoformat(s["date"])
-        s["day"] = f"{moment.day} {moment:%B %Y}"
-        if not several_regions:
-            s["label"] = s["date"]
-            s["phrase"] = f"of {s['day']}"
-        elif s["place"]:
-            s["label"] = s["place"]
-            s["phrase"] = f"over {s['place']}"
-        else:
-            s["label"] = degrees(s["center"])
-            s["phrase"] = f"centered at {degrees(s['center'])}"
-    counts = Counter(s["label"] for s in summaries)
-    for s in summaries:
-        if several_regions and counts[s["label"]] > 1:
-            s["label"] += f", {s['date']}"
-            s["phrase"] += f" on {s['day']}"
-
-
-def phrases(cases):
-    """Return the cases' phrases joined, with a shared first word said once.
-
-    For example "over Michigan and South Carolina" or "of 18 September and 27 December 2024".
-    """
-    first_words = []
-    rests = []
-    for case in cases:
-        first_word, _, rest = case["phrase"].partition(" ")
-        first_words.append(first_word)
-        rests.append(rest)
-    if len(cases) > 1 and len(set(first_words)) == 1:
-        return first_words[0] + " " + join(rests)
-    return join([case["phrase"] for case in cases])
-
-
-def _one_region(summaries):
-    """Return whether every case has the same center and side."""
-    regions = {(tuple(s["center"]), s["side_km"]) for s in summaries}
-    return len(regions) == 1
-
-
-def _first_cell(summaries, i):
-    """Return the label of case `i` for a table, or nothing when the row above has the same."""
-    if i > 0 and summaries[i - 1]["label"] == summaries[i]["label"]:
-        return ""
-    return summaries[i]["label"]
+    for i, s in enumerate(summaries):
+        s["label"] = LETTERS[i]
 
 
 # ----------------------------------------------------------------------------- numbers
@@ -259,6 +212,7 @@ def numbers(summaries, settings):
     text += _command("Scalar", SCALAR_NAMES[settings["VARIABLE"]])
     text += _command("ScalarFull", SCALAR_FULL_NAMES[settings["VARIABLE"]])
     text += _command("ScalarUnits", first["scalar_units"])
+    # The times of the first case, which the prose gives when the cases share their hours.
     text += _command("FirstTime", first["first_time"])
     text += _command("LastTime", first["last_time"])
     text += _command("Images", word(n_images))
@@ -274,7 +228,8 @@ def numbers(summaries, settings):
     rms = [s["rms"] for s in summaries]
     text += _command("RmsMin", f"{min(rms):.1f}")
     text += _command("RmsMax", f"{max(rms):.1f}")
-    text += _command("ShownCases", phrases(shown))
+    # The letters of the cases of Figure 1, which follow "the cases" in the prose.
+    text += _command("ShownCases", join([s["label"] for s in shown]))
 
     text += "\n% The settings of the transport model.\n"
     flow = settings["FLOW"]
@@ -291,7 +246,11 @@ def numbers(summaries, settings):
 
     text += "\n% The fits of the transport model.\n"
     text += _command("Rmse", span([s["rmse"] for s in summaries], 1))
-    text += _command("PureRmse", span([s["pure"]["rmse"] for s in summaries], 1))
+    # Without the fits of the pure transport model, the paper shows ?? for their RMSE.
+    pure_rmse = "??"
+    if "pure" in first:
+        pure_rmse = span([s["pure"]["rmse"] for s in summaries], 1)
+    text += _command("PureRmse", pure_rmse)
     text += _command(
         "TimeLengthscale",
         span([s["time_lengthscale_hours"] for s in summaries], 1),
@@ -364,45 +323,20 @@ def _tabular(align, head, rows):
 
 
 def cases_table(summaries):
-    """Return the table of the cases: where and when, and the RMS wind speed.
-
-    It has a case and a center column when the cases differ in region, and a side column
-    when they differ in side.
-    """
-    one_region = _one_region(summaries)
-    one_side = len({s["side_km"] for s in summaries}) == 1
-    head = []
-    align = ""
-    if not one_region:
-        head += ["Case", "Center"]
-        align += "ll"
-    if not one_region and not one_side:
-        head.append("Side (km)")
-        align += "r"
-    head += ["Date", "RMS"]
-    align += "lr"
-
+    """Return the table of the cases: the letter of each, where and when, and its RMS wind."""
+    head = ["Case", "Center", "Date", "Time (UTC)", "RMS"]
+    align = "llllr"
     rows = []
-    for i, s in enumerate(summaries):
-        cells = []
-        if not one_region:
-            cells += [s["label"], degrees(s["center"])]
-        if not one_region and not one_side:
-            cells.append(f"{s['side_km']:g}")
-        if one_region:
-            cells.append(_first_cell(summaries, i))
-        else:
-            cells.append(s["date"])
-        cells.append(f"{s['rms']:.1f}")
+    for s in summaries:
+        cells = [
+            s["label"],
+            degrees(s["center"]),
+            s["date"],
+            f"{s['first_time']}--{s['last_time']}",
+            f"{s['rms']:.1f}",
+        ]
         rows.append(" & ".join(cells) + " \\\\")
     return _tabular(align, head, "\n".join(rows))
-
-
-def _first_column(summaries):
-    """Return the head of the column that names a case in a results table."""
-    if _one_region(summaries):
-        return "Date"
-    return "Case"
 
 
 def _bold(text):
@@ -411,13 +345,14 @@ def _bold(text):
 
 
 def fit_table(summaries):
-    """Return the table of fitted parameters, RMS wind and RMSE, two rows per case.
+    """Return the table of fitted parameters, RMS wind and RMSE.
 
-    The second row of a case is its fit with the lengthscale of time fixed at infinity.
-    The lower RMSE of the two is in bold, and a line divides the cases.
+    With the pure transport model, a case has a second row, its fit with the lengthscale
+    of time fixed at infinity. The lower RMSE of the two is then in bold, and a line
+    divides the cases.
     """
     head = [
-        _first_column(summaries),
+        "Case",
         "$\\hat\\sigma^2$",
         "$\\hat l_0$",
         "$\\hat\\tau^2$",
@@ -428,17 +363,19 @@ def fit_table(summaries):
 
     rows = []
     for i, s in enumerate(summaries):
-        pure = s["pure"]
+        with_pure = "pure" in s
         rmse = f"{s['rmse']:.2f}"
-        pure_rmse = f"{pure['rmse']:.2f}"
-        if s["rmse"] < pure["rmse"]:
-            rmse = _bold(rmse)
-        else:
-            pure_rmse = _bold(pure_rmse)
-        if i > 0:
+        if with_pure:
+            pure = s["pure"]
+            pure_rmse = f"{pure['rmse']:.2f}"
+            if s["rmse"] < pure["rmse"]:
+                rmse = _bold(rmse)
+            else:
+                pure_rmse = _bold(pure_rmse)
+        if with_pure and i > 0:
             rows.append("\\midrule")
         cells = [
-            _first_cell(summaries, i),
+            s["label"],
             physical(s["variance"]),
             f"{s['time_lengthscale_hours']:.1f}",
             power_of_ten(s["noise_variance"]),
@@ -446,6 +383,8 @@ def fit_table(summaries):
             rmse,
         ]
         rows.append(" & ".join(cells) + " \\\\")
+        if not with_pure:
+            continue
         cells = [
             "",
             physical(pure["variance"]),
@@ -461,11 +400,14 @@ def fit_table(summaries):
 def print_fit_table(summaries):
     """Print the table of the fits as plain text, to read in the terminal.
 
-    It has the numbers of `fit_table`, with the two fits of a case named full and pure. A
-    star marks the lower RMSE of a case, where the paper's table has it in bold.
+    It has the numbers of `fit_table`, with the date of each case beside its letter and
+    the two fits of a case named full and pure. A
+    star marks the lower RMSE of a case, where the paper's table has it in bold. Without
+    the pure transport model, a case has only its full row.
     """
     head = [
-        _first_column(summaries).lower(),
+        "case",
+        "date",
         "fit",
         "variance",
         "l0 (h)",
@@ -474,15 +416,18 @@ def print_fit_table(summaries):
         "RMSE",
     ]
     rows = [head]
-    for i, s in enumerate(summaries):
-        pure = s["pure"]
+    for s in summaries:
+        with_pure = "pure" in s
         star = ""
-        pure_star = " *"
-        if s["rmse"] < pure["rmse"]:
-            star = " *"
-            pure_star = ""
+        if with_pure:
+            pure = s["pure"]
+            pure_star = " *"
+            if s["rmse"] < pure["rmse"]:
+                star = " *"
+                pure_star = ""
         cells = [
-            _first_cell(summaries, i),
+            s["label"],
+            s["date"],
             "full",
             significant(s["variance"], 3),
             f"{s['time_lengthscale_hours']:.1f}",
@@ -491,7 +436,10 @@ def print_fit_table(summaries):
             f"{s['rmse']:.2f}{star}",
         ]
         rows.append(cells)
+        if not with_pure:
+            continue
         cells = [
+            "",
             "",
             "pure",
             significant(pure["variance"], 3),
@@ -532,7 +480,7 @@ def compare_table(summaries):
     methods = _methods(summaries)
     # A column of settings: close to the RMSE on its left, and in smaller type.
     setting = "@{\\hspace{0.4em}}>{\\scriptsize}l"
-    head = [_first_column(summaries), "RMS"]
+    head = ["Case", "RMS"]
     align = "lc"
     for key, label in methods:
         head.append(label)
@@ -545,9 +493,9 @@ def compare_table(summaries):
             align += setting
 
     rows = []
-    for i, s in enumerate(summaries):
+    for s in summaries:
         best = min(s["common_rmse"], key=s["common_rmse"].get)
-        cells = [_first_cell(summaries, i), f"{s['rms_common']:.2f}"]
+        cells = [s["label"], f"{s['rms_common']:.2f}"]
         for key, _ in methods:
             value = f"{s['common_rmse'][key]:.2f}"
             if key == best:
