@@ -14,14 +14,13 @@ class NeuralFlow(nn.Module):
     """A flow made of `n_blocks` residual blocks, each invertible in position.
 
     The flow gives the Lagrangian coordinates of every time and position: it leaves the
-    time as it is and returns the position at model time zero, the `time_zero` of the
-    scaling.
+    time as it is and returns the position at time zero, the first time of the scaling.
 
     Each block moves the positions x to x + T f(T, x), where f is its own tanh network
     with `depth` hidden layers of width `hidden`. A block is the identity at time zero,
-    and it is invertible while |T| times the Lipschitz constant of f in x stays below 1.
-    Model time is between -1 and 1 on the data, so the last layer of every f is shrunk
-    until that constant is at most `limit`.
+    and it is invertible while T times the Lipschitz constant of f in x stays below 1.
+    Model time is at most 1 on the data, so the last layer of every f is shrunk until
+    that constant is at most `limit`.
 
     The velocity is not a second network: `velocity` differentiates the flow.
     """

@@ -58,7 +58,7 @@ def fit_transport(scalar, wind):
     values the paper uses.
     """
     torch.manual_seed(settings.SEED)
-    scaling = transport.Scaling(scalar.points, time_origin=settings.MODEL["time_origin"])
+    scaling = transport.Scaling(scalar.points)
     flow = transport.NeuralFlow(scaling, **settings.FLOW)
     gp = transport.TransportGP(
         flow=flow,
