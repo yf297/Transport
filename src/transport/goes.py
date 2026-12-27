@@ -1,8 +1,5 @@
 """GOES-16 ABI band imagery and derived motion winds, in the satellite's own projection."""
 
-import contextlib
-import io
-
 import goes2go
 
 # Importing metpy registers the `.metpy` accessor used in `load`.
@@ -27,7 +24,8 @@ def load(date, hours, band, center, side, every=6):
 
     The imagery keeps every `every`-th CONUS frame, which are 5 minutes apart, on its 2 km
     pixels: thin it with `imagery.grid_subsample(factor)`. The winds are the DMW vectors
-    inside the square at each kept frame time, on scattered points.
+    inside the square at each kept frame time, on scattered points. Only the files of the
+    kept frames are downloaded.
     """
     start = pd.Timestamp(date)
     end = start + pd.Timedelta(hours=hours, minutes=5)
@@ -35,11 +33,9 @@ def load(date, hours, band, center, side, every=6):
     seconds = (frames["start"] - start).dt.total_seconds()
     T = _tensor(seconds.values)
 
-    # The folder where goes2go saves its downloads.
-    save_dir = goes2go.config["default"]["save_dir"]
     datasets = []
     for file in frames["file"]:
-        datasets.append(xr.open_dataset(save_dir / file))
+        datasets.append(xr.open_dataset(_download(file)))
     ds = xr.concat(datasets, "t")
     height = ds.goes_imager_projection.perspective_point_height
     ds = ds.assign_coords(x=ds.x * height, y=ds.y * height)
@@ -79,7 +75,7 @@ def load(date, hours, band, center, side, every=6):
         # Skip frames with no wind file within 5 minutes.
         if abs(gap) > 300:
             continue
-        vectors = xr.open_dataset(save_dir / dmw.loc[nearest, "file"]).dropna("nMeasures")
+        vectors = xr.open_dataset(_download(dmw.loc[nearest, "file"])).dropna("nMeasures")
         # The meteorological direction is where the wind blows from.
         direction = np.deg2rad(vectors.wind_direction.values)
         u = -vectors.wind_speed.values * np.sin(direction)
@@ -108,18 +104,27 @@ def load(date, hours, band, center, side, every=6):
 
 
 def _files(start, end, product, band):
-    """Download and list the CONUS `product` files for `band` between `start` and `end`."""
-    # goes2go prints a line for every download, even when it is not verbose.
-    with contextlib.redirect_stdout(io.StringIO()):
-        return goes2go.data.goes_timerange(
-            start=start,
-            end=end,
-            satellite="goes16",
-            product=product,
-            bands=band,
-            return_as="filelist",
-            verbose=False,
-        )
+    """List the CONUS `product` files for `band` between `start` and `end`."""
+    return goes2go.data.goes_timerange(
+        start=start,
+        end=end,
+        satellite="goes16",
+        product=product,
+        bands=band,
+        return_as="filelist",
+        download=False,
+        verbose=False,
+    )
+
+
+def _download(file):
+    """Download a listed file, unless it is already saved, and return where it is."""
+    # The folder where goes2go saves its downloads.
+    path = goes2go.config["default"]["save_dir"] / file
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        goes2go.data.fs.get(file, str(path))
+    return path
 
 
 def _project_vectors(proj, lon, lat, u, v):
