@@ -17,55 +17,17 @@ from .samples import Points, ScalarSample, VelocitySample
 from .units import KM, readable_units
 
 
-def _tensor(array):
-    """Convert a NumPy array to a float32 tensor."""
-    return torch.tensor(array, dtype=torch.float32)
-
-
-def _files(start, end, product, band):
-    """Download and list the CONUS `product` files for `band` between `start` and `end`."""
-    # goes2go prints a line for every download, even when it is not verbose.
-    with contextlib.redirect_stdout(io.StringIO()):
-        return goes2go.data.goes_timerange(
-            start=start,
-            end=end,
-            satellite="goes16",
-            product=product,
-            bands=band,
-            return_as="filelist",
-            verbose=False,
-        )
-
-
-def _project_vectors(proj, lon, lat, u, v):
-    """Convert earth-relative (u, v) in m/s to displacement per second in `proj`.
-
-    Returns the projected locations and vectors. A model fit on imagery in
-    `proj` estimates velocity in these units.
-    """
-    meters_per_degree = 111195.0
-    xy = proj.transform_points(PLATE_CARREE, lon, lat)[:, :2]
-    # Move every location by one second of wind, then project it again.
-    lon_moved = lon + u / (meters_per_degree * np.cos(np.radians(lat)))
-    lat_moved = lat + v / meters_per_degree
-    xy_moved = proj.transform_points(PLATE_CARREE, lon_moved, lat_moved)[:, :2]
-    return xy, xy_moved - xy
-
-
 def load(date, hours, band, center, side, every=6):
     """Load band imagery and derived motion winds for `hours` hours from `date`.
 
-    Both samples cover a square `side` km wide in the satellite's geostationary
-    projection, centered on `center` as (longitude, latitude) in degrees, with times
-    in seconds since `date`. The projection is foreshortened away from the point
-    below the satellite, so the square covers more ground than `side` km.
+    Both samples cover a square `side` km wide in the satellite's projection, centered on
+    `center` (longitude, latitude), with times in seconds since `date`. The projection is
+    foreshortened away from the point below the satellite, so the square covers more
+    ground than `side` km.
 
-    The imagery keeps every `every`-th CONUS frame on its native 2 km pixels.
-    Frames are 5 minutes apart, so 6 gives 30 minutes. Thin it with
-    `imagery.grid_subsample(factor)` if a coarser grid is wanted.
-
-    The winds are the DMW vectors inside the square at each kept frame time,
-    on scattered points. DMW is produced every 15 minutes.
+    The imagery keeps every `every`-th CONUS frame, which are 5 minutes apart, on its 2 km
+    pixels: thin it with `imagery.grid_subsample(factor)`. The winds are the DMW vectors
+    inside the square at each kept frame time, on scattered points.
     """
     start = pd.Timestamp(date)
     end = start + pd.Timedelta(hours=hours, minutes=5)
@@ -143,3 +105,38 @@ def load(date, hours, band, center, side, every=6):
     )
     winds = VelocitySample(wind_points, _tensor(np.concatenate(UV_parts)), UV_units)
     return imagery, winds
+
+
+def _files(start, end, product, band):
+    """Download and list the CONUS `product` files for `band` between `start` and `end`."""
+    # goes2go prints a line for every download, even when it is not verbose.
+    with contextlib.redirect_stdout(io.StringIO()):
+        return goes2go.data.goes_timerange(
+            start=start,
+            end=end,
+            satellite="goes16",
+            product=product,
+            bands=band,
+            return_as="filelist",
+            verbose=False,
+        )
+
+
+def _project_vectors(proj, lon, lat, u, v):
+    """Return the positions in `proj` and the vectors (u, v) as displacements per second there.
+
+    The vectors come in as earth-relative m/s. A model fit on imagery in `proj` estimates
+    velocity in the units returned.
+    """
+    meters_per_degree = 111195.0
+    xy = proj.transform_points(PLATE_CARREE, lon, lat)[:, :2]
+    # Move every location by one second of wind, then project it again.
+    lon_moved = lon + u / (meters_per_degree * np.cos(np.radians(lat)))
+    lat_moved = lat + v / meters_per_degree
+    xy_moved = proj.transform_points(PLATE_CARREE, lon_moved, lat_moved)[:, :2]
+    return xy, xy_moved - xy
+
+
+def _tensor(array):
+    """Convert a NumPy array to a float32 tensor."""
+    return torch.tensor(array, dtype=torch.float32)

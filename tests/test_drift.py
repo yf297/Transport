@@ -9,7 +9,7 @@ import torch
 
 import transport
 from transport.drift import DriftGP, _covariance, _fisher_information, _velocity_variance
-from transport.gp import _matern
+from transport.gp import matern
 
 
 def small_drift():
@@ -95,7 +95,7 @@ class FisherInformationTest(unittest.TestCase):
                 squared = time_gap.square() + (gap * solved).sum(-1)
                 distance = squared.clamp_min(1e-12).sqrt()
                 noise = parameters[6].exp() * torch.eye(len(X), dtype=X.dtype)
-                return parameters[5].exp() * _matern(distance, 1.5) + noise
+                return parameters[5].exp() * matern(distance, 1.5) + noise
 
             # The same covariance as the one that is fitted.
             fitted = _covariance(

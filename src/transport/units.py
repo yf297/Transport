@@ -1,4 +1,4 @@
-"""Unit constants and unit labels. Lengths are stored in meters and times in seconds."""
+"""Unit constants and unit labels. Lengths are in meters and times in seconds."""
 
 from metpy.units import units
 
@@ -11,7 +11,7 @@ def readable_units(text):
     if text is None:
         return None
     short = f"{units.Unit(text):~P}"
-    # Dimensionless units, written "1" in many files, have nothing to show.
+    # Dimensionless units have nothing to show.
     if short == "":
         return None
     return short

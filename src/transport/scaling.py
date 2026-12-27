@@ -1,14 +1,14 @@
-"""Conversion between the units of the points and the model units of the networks."""
+"""Conversion from the units of the points to the model units of the networks."""
 
 import torch
 
 
 class Scaling:
-    """Convert to model units, with the scale fixed by one set of points.
+    """Convert points to model units, with the scale fixed by one set of points.
 
-    Time maps to [0, 1] and the longer horizontal side maps to [-1, 1]. One model unit is
-    `time_scale`, `length_scale` and `speed_scale` in the units of the points. The region
-    of the points is `sides` (x, y) wide in model units, with its middle at the origin.
+    Time maps to [0, 1] and the longer side to [-1, 1], with the middle of the region at
+    the origin. `time_scale`, `length_scale` and `speed_scale` are one model unit in the
+    units of the points, and `sides` is the (x, y) size of the region in model units.
     """
 
     def __init__(self, points):
@@ -20,7 +20,7 @@ class Scaling:
         self.start = lower[0].item()
         self.center = lower[1:] + span[1:] / 2
         self.time_scale = span[0].item()
-        # x and y share one factor, so directions are kept.
+        # x and y share one scale, so directions are kept.
         self.length_scale = span[1:].max().item() / 2
         self.sides = span[1:] / self.length_scale
         self.speed_scale = self.length_scale / self.time_scale

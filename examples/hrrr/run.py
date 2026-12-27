@@ -81,7 +81,7 @@ def fit_transport(scalar, wind):
         "noise_variance": float(gp.noise_variance),
         "smoothness": settings.MODEL["smoothness"],
         "lengthscale_per_side": settings.MODEL["lengthscale_per_side"],
-        "min_time_lengthscale_hours": transport.gp._MIN_TIME_LENGTHSCALE / HOUR,
+        "min_time_lengthscale_hours": transport.gp.MIN_TIME_LENGTHSCALE / HOUR,
         "n_blocks": len(flow.blocks),
         "hidden": linear_layers[0].out_features,
         "depth": len(linear_layers) - 1,
@@ -214,7 +214,7 @@ def figure_cases(summaries, fields, estimates):
         for row in range(rows):
             scalar, wind = fields[row]
             extent = plot._extent([scalar, wind])
-            scale, _ = plot._scales([scalar, wind], False)
+            scale, _ = plot._scales([scalar, wind])
             times = scalar.points.T.unique().tolist()
             middle = times[len(times) // 2]
             for col, time in enumerate((times[0], times[-1])):

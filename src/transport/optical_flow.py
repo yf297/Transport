@@ -10,15 +10,12 @@ class OpticalFlow:
     """Turn a scalar sample into a velocity sample by matching pairs of frames.
 
     The method is TV-L1 from scikit-image, used as in Yanovsky et al. (2023). Every frame
-    is matched to the one before it. TV-L1 finds the displacement of the whole frame at
-    once, as the one that best balances matching the two frames against being smooth. The
-    velocity is the displacement divided by the time between the frames. The first frame
-    has none before it, so it gets no estimate.
+    is matched to the one before it, and the velocity is the displacement divided by the
+    time between the two. The first frame has none before it, so it gets no estimate.
 
-    `attachment` is the weight of matching the frames, so a smaller value gives a smoother
-    velocity. Its effect depends on the grid, since displacements are in grid points. The
-    scalar must be on a regular grid. After `fit`, `velocity` is the estimate at every
-    point of the scalar from the second frame on.
+    `attachment` is the weight of matching the frames against a smooth displacement, so a
+    smaller value gives a smoother velocity. The scalar must be on a regular grid. After
+    `fit`, `velocity` is the estimate at every point from the second frame on.
     """
 
     def __init__(self, scalar, attachment=15):
@@ -42,18 +39,18 @@ class OpticalFlow:
 
         frames = []
         for frame in range(1, n_times):
-            # For each point of this frame, where its value was in the previous frame. The
-            # displacements are in grid points, along the rows and the columns.
-            rows, columns = optical_flow_tvl1(
+            # The shift, in grid points along the rows and the columns, from each point of
+            # this frame to where its value was in the previous frame.
+            row_shift, column_shift = optical_flow_tvl1(
                 images[frame],
                 images[frame - 1],
                 attachment=self.attachment,
             )
-            # The step is negative, since the displacements lead back in time.
+            # The step is negative, since the shifts lead back in time.
             t_step = T[frame - 1] - T[frame]
-            u = torch.from_numpy(columns) * x_step / t_step
-            v = torch.from_numpy(rows) * y_step / t_step
+            u = torch.from_numpy(column_shift) * x_step / t_step
+            v = torch.from_numpy(row_shift) * y_step / t_step
             frames.append(torch.stack((u, v), dim=-1))
-        UV = torch.stack(frames).flatten(0, 2)
+        UV = torch.stack(frames, dim=0).flatten(0, 2)
         later_points = points.frames(range(1, n_times))
         self.velocity = VelocitySample(later_points, UV, points.velocity_units)

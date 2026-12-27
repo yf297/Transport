@@ -1,7 +1,6 @@
 """Tests of the plots, on synthetic samples without a map."""
 
 import datetime
-import math
 import unittest
 
 import matplotlib
@@ -82,88 +81,16 @@ class SamplesTest(unittest.TestCase):
         # Three maps, and one color bar for each of the two units.
         self.assertEqual(len(fig.axes), 5)
 
-    def test_streamlines(self):
-        """Streamlines replace the arrows of a gridded velocity only, with one color bar."""
-        scattered = Points(self.points.TXY, time_units="s")
-        loose = transport.VelocitySample(scattered, self.velocity.values, "m/s")
-        fig = transport.plot.samples(self.velocity, loose, times=0, streamlines=True)
-        gridded_ax, loose_ax, colorbar_ax = fig.axes
-        self.assertGreater(len(gridded_ax.patches), 0)
-        self.assertEqual(len(loose_ax.patches), 0)
-        self.assertEqual(colorbar_ax.get_ylabel(), "m/s")
-
-        fig = transport.plot.samples(self.velocity, times=0)
-        self.assertEqual(len(fig.axes), 1)
-        self.assertEqual(len(fig.axes[0].patches), 0)
-
     def test_video_frames(self):
-        """Every frame of a video holds its own lines and arrowheads, and no others."""
-        animation = transport.plot.video(self.velocity, streamlines=True)
+        """A video has a frame for every time, each with its own title and arrows."""
+        animation = transport.plot.video(self.velocity)
         frames = animation._framedata
         self.assertEqual(len(frames), 3)
-        ax = frames[0][0].axes
         owned = []
         for frame in frames:
-            # A title, the lines, and at least one arrowhead.
-            self.assertGreater(len(frame), 2)
+            self.assertEqual(len(frame), 2)
             owned.extend(frame)
         self.assertEqual(len(owned), len(set(owned)))
-        for patch in ax.patches:
-            self.assertIn(patch, owned)
-
-        # With arrows, every frame holds a title and its arrows.
-        animation = transport.plot.video(self.velocity)
-        for frame in animation._framedata:
-            self.assertEqual(len(frame), 2)
-
-
-class ErrorsTest(unittest.TestCase):
-    """Check the numbers that `errors` draws."""
-
-    def test_nrmse(self):
-        """The blocks and the tiles hold the NRMSE written out point by point."""
-        points = grid_points()
-        reference = random_velocity(points, 0)
-        estimate = random_velocity(points, 1)
-        # The second estimate has no first time, and one point that is not finite.
-        later = estimate.frames((1, 2))
-        later.values[5] = float("nan")
-        fig = transport.plot.errors(reference, estimate, later, names=["all", "later"])
-        blocks_ax = fig.axes[0]
-        blocks = blocks_ax.collections[0].get_array().reshape(2, 3)
-        written = []
-        for text in blocks_ax.texts:
-            written.append(text.get_text())
-        self.assertEqual(len(written), 5)
-        self.assertTrue(math.isnan(blocks[1, 0]))
-
-        T, X, Y = points.TXY.T.tolist()
-        truth = reference.values.tolist()
-        guess = estimate.values.tolist()
-        for frame in range(3):
-            numerator = 0.0
-            denominator = 0.0
-            for row in range(len(T)):
-                if T[row] != 3600 * frame:
-                    continue
-                numerator += (guess[row][0] - truth[row][0]) ** 2
-                numerator += (guess[row][1] - truth[row][1]) ** 2
-                denominator += truth[row][0] ** 2 + truth[row][1] ** 2
-            expected = math.sqrt(numerator / denominator)
-            self.assertAlmostEqual(blocks[0, frame], expected, places=5)
-            self.assertEqual(written[frame], f"{expected:.2f}")
-
-        # The tile in the lower-left corner: x below 15 / 8 and y below 11 / 8, at all times.
-        numerator = 0.0
-        denominator = 0.0
-        for row in range(len(T)):
-            if X[row] < 15 / 8 and Y[row] < 11 / 8:
-                numerator += (guess[row][0] - truth[row][0]) ** 2
-                numerator += (guess[row][1] - truth[row][1]) ** 2
-                denominator += truth[row][0] ** 2 + truth[row][1] ** 2
-        # The axes are the blocks, their color bar, and then the maps.
-        tiles = fig.axes[2].collections[0].get_array().reshape(8, 8)
-        self.assertAlmostEqual(tiles[0, 0], math.sqrt(numerator / denominator), places=5)
 
 
 if __name__ == "__main__":

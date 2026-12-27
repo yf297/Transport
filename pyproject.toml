@@ -13,9 +13,7 @@ dependencies = [
     "metpy",
     "numpy",
     "pandas",
-    "pyproj",
     "scikit-image",
-    "scipy",
     "torch",
     "xarray",
 ]

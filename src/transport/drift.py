@@ -4,7 +4,7 @@ import gpytorch
 import torch
 from torch import nn
 
-from .gp import _matern, exact
+from .gp import exact, matern
 from .samples import VelocitySample
 from .scaling import Scaling
 
@@ -12,22 +12,18 @@ from .scaling import Scaling
 class Drift:
     """Estimate one constant velocity per window of a scalar on a regular grid.
 
-    A window is a square of grid points at 3 consecutive times. In each one the scalar is a
-    pattern carried at one velocity u, Z(t, x) = W(t, x - t u), where W has a Matérn
-    covariance in time and position. `DriftGP` is this model of Z. Every window gets its
-    own u and covariance parameters by maximum likelihood, and u belongs to the window's
-    center. The estimates of each time are then smoothed with a Gaussian kernel that
-    weights each window by the inverse of the variance of its u.
+    A window is a square of grid points at 3 consecutive times. There the scalar is a
+    pattern carried at one velocity u, Z(t, x) = W(t, x - t u), with a Matérn covariance
+    for W (`DriftGP`). Every window gets its own u by maximum likelihood, at its center,
+    and the estimates of each time are smoothed with a Gaussian kernel that weights each
+    window by the inverse of the variance of its u.
 
-    `window_length` is the side of the square and `stride` the distance between neighboring
-    centers, in the length units of the points. Both are rounded to whole grid steps:
-    `half_width` steps from a center to the edge of its window, and `center_step` steps
-    between centers. `smoothness` is 0.5, 1.5 or 2.5.
+    `window_length` and `stride`, the distance between centers, are in the length units of
+    the points and are rounded to whole grid steps. `smoothness` is 0.5, 1.5 or 2.5.
 
-    Only the centers have an estimate, so the first and last times and half a window along
-    each edge have none. After `fit`, `velocity` is the smoothed sample at the centers,
-    `velocity_raw` the one before smoothing, `variance (N, 2)` the variance of each raw
-    component, and `bandwidth` the width of the smoothing kernel.
+    After `fit`, `velocity` is the smoothed sample at the centers, `velocity_raw` the one
+    before smoothing and `variance (N, 2)` the variance of each raw component. The first
+    and last times and half a window along each edge have no estimate.
     """
 
     def __init__(self, scalar, window_length, stride, smoothness=1.5):
@@ -42,7 +38,7 @@ class Drift:
     def fit(self, bandwidth, max_steps=200, lr=0.05, chunk=512, device="cpu"):
         """Fit every window, `chunk` windows at a time, then smooth with `bandwidth`.
 
-        Each window takes `max_steps` steps of Adam at learning rate `lr`.
+        Every window takes `max_steps` steps of Adam at learning rate `lr`.
         """
         points = self.scalar.points
         windows, centers, centers_grid = _window_rows(
@@ -54,8 +50,8 @@ class Drift:
         TXY = self.scaling.to_model(points).to(device)
         Z = self.scalar.values.to(device)
 
-        # The lengthscales of x and y start at the window's half width. The one of time
-        # starts at twice the whole time span, so the pattern starts nearly frozen.
+        # The lengthscales of x and y start at the window's half width, and the one of
+        # time at twice the whole time span, so the pattern starts nearly frozen.
         half_width_model = self.half_width * self.spacing / self.scaling.length_scale
         lengthscale = [2.0, half_width_model, half_width_model]
 
@@ -75,7 +71,7 @@ class Drift:
             )
             velocities.append(velocity.cpu())
             variances.append(variance.cpu())
-            # Each count overwrites the last one, so the progress stays on one line.
+            # Each count overwrites the last, so the progress stays on one line.
             print(f"\rFitted {start + len(rows)} of {len(centers)} windows", end="", flush=True)
         print()
 
@@ -93,9 +89,8 @@ class Drift:
     def smooth(self, bandwidth):
         """Set `velocity` to `velocity_raw` smoothed with a Gaussian kernel `bandwidth` wide.
 
-        `bandwidth` is in the length units of the points. A window with an infinite variance
-        counts for nothing. Where no window counts the velocity is NaN, and the number of
-        such centers is printed.
+        `bandwidth` is in the length units of the points. A window with an infinite
+        variance counts for nothing, and the velocity is NaN where no window counts.
         """
         grid = self.points.grid
         XY = self.points.XY.unflatten(0, grid)
@@ -103,8 +98,8 @@ class Drift:
         y = XY[0, :, 0, 1]
         raw = self.velocity_raw.values.unflatten(0, grid)
         variance = self.variance.unflatten(0, grid)
-        # A Gaussian of the distance is a product of one in x and one in y, so the sum over
-        # all windows of a time is one matrix product along y and one along x.
+        # A Gaussian of the distance is a product of one in x and one in y, so the sum
+        # over the windows of a time is one matrix product along y and one along x.
         kernel_x = torch.exp(-(x[:, None] - x[None, :]).square() / (2 * bandwidth**2))
         kernel_y = torch.exp(-(y[:, None] - y[None, :]).square() / (2 * bandwidth**2))
         smoothed = []
@@ -126,12 +121,12 @@ class Drift:
 class DriftGP(gpytorch.models.ExactGP):
     """One exact GP per window, with a Matérn covariance on (t, x - t u).
 
-    Each window has its own velocity u, `velocity (n_windows, 1, 2)`, its own variance and
-    noise variance, a lengthscale of time, and a lengthscale matrix of space, T T^T, which
-    is the same all over the window. T is lower triangular, with the lengthscales of x and
-    y on its diagonal and `shear (n_windows, 1, 1)` times the lengthscale of x below it.
+    Each window has its own velocity u, `velocity (n_windows, 1, 2)`, variance, noise
+    variance, lengthscale of time, and lengthscale matrix of space, T T^T. T is lower
+    triangular, with the lengthscales of x and y on its diagonal and
+    `shear (n_windows, 1, 1)` times the lengthscale of x below it.
 
-    `lengthscale` holds the starting lengthscales of time, x and y. All are in model units.
+    `lengthscale` holds the starting lengthscales of time, x and y, in model units.
     """
 
     def __init__(self, n_windows, smoothness, lengthscale):
@@ -146,13 +141,13 @@ class DriftGP(gpytorch.models.ExactGP):
         # Every window is standardized before fitting, so the mean is zero.
         self.mean_module = gpytorch.means.ZeroMean(batch_shape=batch_shape)
 
-        matern = gpytorch.kernels.MaternKernel(
+        kernel = gpytorch.kernels.MaternKernel(
             nu=smoothness,
             ard_num_dims=3,
             batch_shape=batch_shape,
         )
-        matern.lengthscale = torch.tensor(lengthscale)
-        self.covar_module = gpytorch.kernels.ScaleKernel(matern, batch_shape=batch_shape)
+        kernel.lengthscale = torch.tensor(lengthscale)
+        self.covar_module = gpytorch.kernels.ScaleKernel(kernel, batch_shape=batch_shape)
         self.covar_module.outputscale = 1.0
 
     def forward(self, TXY):
@@ -161,8 +156,8 @@ class DriftGP(gpytorch.models.ExactGP):
         # Where each point was at time zero, if it moved at its window's velocity.
         shifted = TXY[:, :, 1:] - T * self.velocity
         x = shifted[:, :, :1]
-        # Taking the shear times x from y, and then dividing x and y by their lengthscales
-        # as the kernel does, divides the position by T.
+        # Taking the shear times x from y, and dividing x and y by their lengthscales as
+        # the kernel does, divides the position by T.
         y = shifted[:, :, 1:] - self.shear * x
         inputs = torch.cat((T, x, y), dim=-1)
         mean = self.mean_module(inputs)
@@ -175,8 +170,8 @@ def _window_rows(grid, half_width, center_step):
 
     A center is a grid point with a full window around it: `half_width` points on each
     side in x and y, and one time before and one after. The centers are every
-    `center_step`-th such point along x and y, at every time. The windows have shape
-    (n_windows, n_points) and the centers' grid is (n_times, n_y, n_x).
+    `center_step`-th such point along x and y, at every time. The windows are
+    `(n_windows, n_points)` and the centers' grid is (n_times, n_y, n_x).
     """
     n_t, n_y, n_x = grid
     t = torch.arange(1, n_t - 1)
@@ -206,7 +201,7 @@ def _window_scales(Z):
 def _fit_windows(gp, TXY, Z, max_steps, lr):
     """Maximize the likelihood of every window at once.
 
-    `TXY (n_windows, n_points, 3)` and `Z (n_windows, n_points)` hold the points and the
+    `TXY (n_windows, n_points, 3)` and `Z (n_windows, n_points)` are the points and the
     standardized values of every window. Return the velocities `(n_windows, 2)` and their
     variances `(n_windows, 2)` from the Fisher information, in model units.
     """
@@ -247,7 +242,7 @@ def _covariance(TXY, velocity, shear, lengthscale, outputscale, smoothness):
     squared = squared + (gap_y / lengthscale[:, 2, None, None]).square()
     # The floor keeps the derivative of the square root finite on the diagonal.
     distance = squared.clamp_min(1e-12).sqrt()
-    return outputscale[:, None, None] * _matern(distance, smoothness)
+    return outputscale[:, None, None] * matern(distance, smoothness)
 
 
 def _noisy_covariance(parameters, TXY, gp):
@@ -258,15 +253,15 @@ def _noisy_covariance(parameters, TXY, gp):
     The constraints of `gp` turn the raw values into positive ones.
     """
     scale = gp.covar_module
-    matern = scale.base_kernel
+    kernel = scale.base_kernel
     noise = gp.likelihood.noise_covar
     covariance = _covariance(
-        TXY[None],
+        TXY[None, :, :],
         parameters[None, :2],
         parameters[7:8],
-        matern.raw_lengthscale_constraint.transform(parameters[None, 2:5]),
+        kernel.raw_lengthscale_constraint.transform(parameters[None, 2:5]),
         scale.raw_outputscale_constraint.transform(parameters[5:6]),
-        matern.nu,
+        kernel.nu,
     )
     noise_variance = noise.raw_noise_constraint.transform(parameters[6])
     identity = torch.eye(TXY.shape[0], dtype=TXY.dtype, device=TXY.device)
@@ -302,7 +297,7 @@ def _fisher_information(gp, TXY):
         dim=1,
     )
     # An eighth of the windows at a time keeps the memory below that of the fit. Double
-    # precision, because the noise is far below the variance.
+    # precision, since the noise is far below the variance.
     at_once = max(1, len(TXY) // 8)
     all_windows = torch.func.vmap(_window_information, in_dims=(0, 0, None), chunk_size=at_once)
     return all_windows(parameters.double(), TXY.double(), gp)

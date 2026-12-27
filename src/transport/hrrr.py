@@ -24,28 +24,18 @@ _SCALARS = {
 }
 
 
-def _tensor(array):
-    """Convert a NumPy array to a float32 tensor."""
-    # Reversing y can leave negative strides, which PyTorch rejects.
-    return torch.tensor(array.copy(), dtype=torch.float32)
-
-
 def load(date, hours, level, center, side, factor=1, variable="dewpoint"):
-    """Load a scalar and the wind at `date` and every hour after it for `hours` hours.
+    """Load a scalar and the wind at `date` and at every hour after it for `hours` hours.
 
-    Every frame is a forecast from the run that starts an hour before `date`, so none
-    is that run's analysis.
-
-    Both samples share a grid, a square `side` km wide on the map, centered on
-    `center` as (longitude, latitude) in degrees, keeping every `factor`-th grid point
-    along x and y. `level` is in millibars.
-
-    The scalar is chosen by `variable`: "dewpoint" is the dew point, and "water_vapor"
-    is the specific humidity in grams of water vapor per kilogram of air.
+    Every frame is a forecast of the run that starts an hour before `date`, so none is
+    that run's analysis. Both samples are on one grid, a square `side` km wide centered on
+    `center` (longitude, latitude), with every `factor`-th grid point along x and y.
+    `level` is in millibars. `variable` is "dewpoint" or "water_vapor", the specific
+    humidity in grams of water vapor per kilogram of air.
     """
     file_name, dataset_name = _SCALARS[variable]
 
-    # The pressure-level product includes both scalars and the wind at each level.
+    # The pressure-level product holds both scalars and the wind at each level.
     search = f":(?:{file_name}|UGRD|VGRD):{level} mb:"
     run = pd.Timestamp(date) - pd.Timedelta(hours=1)
     parts = []
@@ -58,7 +48,7 @@ def load(date, hours, level, center, side, factor=1, variable="dewpoint"):
             verbose=False,
         )
         path = forecast.download(search)
-        # Without an explicit choice for time differences, xarray warns on every file.
+        # Without a choice for time differences, xarray warns on every file.
         part = xr.open_dataset(path, engine="cfgrib", decode_timedelta=True)
         parts.append(part.expand_dims(time=[frame]))
     ds = xr.concat(parts, "time")
@@ -94,10 +84,16 @@ def load(date, hours, level, center, side, factor=1, variable="dewpoint"):
     UV = torch.stack((u, v), dim=-1).reshape(-1, 2)
     Z_units = readable_units(ds[dataset_name].attrs.get("units"))
     if variable == "water_vapor":
-        # The files use kg/kg, which makes the values too small to read or fit easily.
+        # The files use kg/kg, whose values are too small to read or fit easily.
         Z = 1000 * Z
         Z_units = "g/kg"
     UV_units = readable_units(ds.u.attrs.get("units"))
     scalar = ScalarSample(points, Z, Z_units)
     wind = VelocitySample(points, UV, UV_units)
     return scalar, wind
+
+
+def _tensor(array):
+    """Convert a NumPy array to a float32 tensor."""
+    # Reversing y can leave negative strides, which PyTorch rejects.
+    return torch.tensor(array.copy(), dtype=torch.float32)

@@ -7,7 +7,7 @@ import gpytorch
 import torch
 
 import transport
-from transport.gp import LengthscaleMatrix, _matern
+from transport.gp import LengthscaleMatrix, matern
 
 
 def small_scalar():
@@ -130,13 +130,14 @@ class CovarianceTest(unittest.TestCase):
                     gp.covar_module.outputscale = 1.7
                     kernel = gp.covar_module.base_kernel
                     kernel.lengthscale = 1.5
-                    matern = gpytorch.kernels.MaternKernel(nu=smoothness, ard_num_dims=3).double()
-                    matern.lengthscale = torch.tensor([1.5, 0.4, 0.4]).double()
+                    stationary = gpytorch.kernels.MaternKernel(nu=smoothness, ard_num_dims=3)
+                    stationary = stationary.double()
+                    stationary.lengthscale = torch.tensor([1.5, 0.4, 0.4]).double()
                     with torch.no_grad():
                         kernel.lengthscale_matrix.coef[:, 0] = torch.tensor(0.4).log()
                         kernel.lengthscale_matrix.coef[:, 2] = torch.tensor(0.4).log()
                         lagrangian = gp.flow.evaluate(TXY)
-                        expected = 1.7 * matern(lagrangian).to_dense()
+                        expected = 1.7 * stationary(lagrangian).to_dense()
                         covariance = gp.forward(TXY).covariance_matrix
                     self.assertLess((covariance - expected).abs().max().item(), 1e-5)
 
@@ -163,7 +164,7 @@ class CovarianceTest(unittest.TestCase):
                             front = torch.linalg.det(matrices_first[i]) ** 0.25
                             front = front * torch.linalg.det(matrices_second[j]) ** 0.25
                             front = front / torch.linalg.det(mean) ** 0.5
-                            expected = front * _matern(squared.sqrt(), smoothness)
+                            expected = front * matern(squared.sqrt(), smoothness)
                             # A point paired with itself is off by the floor on the distance.
                             self.assertAlmostEqual(values[i, j].item(), expected.item(), places=5)
 

@@ -1,4 +1,4 @@
-"""Sample locations and the values recorded there, always in the data's own units."""
+"""Points and the values sampled at them, in the units of the data."""
 
 import datetime
 
@@ -8,11 +8,12 @@ from .units import HOUR
 
 
 class Points:
-    """Rows of (time, x, y), stored as `TXY (N, 3)` in float32 on the CPU.
+    """Rows of (time, x, y), kept as `TXY (N, 3)` in float32 on the CPU.
 
-    `time_units` and `length_units` are text such as "s" and "m", or None for synthetic
-    data. Regular grids have shape `grid` (n_times, n_y, n_x), with x varying fastest.
-    `origin` is the UTC time of time zero, or None when there is none.
+    `time_units` and `length_units` are text such as "s" and "m", `proj` is the map
+    projection and `origin` the UTC time of time zero. Each is None when there is none, as
+    for synthetic data. A regular grid has `grid` (n_times, n_y, n_x), with x varying
+    fastest.
     """
 
     def __init__(
@@ -103,7 +104,7 @@ class Points:
     def frames(self, times):
         """Keep the chosen frames, in time order.
 
-        `times` is one number or several, where 0 is the first time and -1 the last.
+        `times` is one frame number or several, where 0 is the first time and -1 the last.
         """
         inside = self.in_frames(times)
         TXY = self.TXY[inside]
@@ -119,7 +120,7 @@ class Points:
         return self.replace(TXY.flatten(0, 2), grid)
 
     def time_label(self, time):
-        """Return the text for `time`: the UTC clock time, hours, or the bare number."""
+        """Return the text for `time`: the UTC clock time, the hour, or the bare number."""
         if self.origin is not None:
             # Rounding absorbs the float32 error in the seconds.
             moment = self.origin + datetime.timedelta(seconds=round(time))
@@ -130,7 +131,7 @@ class Points:
 
 
 class Sample:
-    """Values at points, with `values[i]` belonging to `points.TXY[i]`.
+    """Values at points, with `values[i]` at `points.TXY[i]`.
 
     `units` is text such as "K" or "m/s", or None for synthetic data.
     """
@@ -150,7 +151,7 @@ class Sample:
         return type(self)(points, values, self.units)
 
     def at(self, points):
-        """Select the values at `points`, which must all exist in this sample."""
+        """Select the values at `points`, which must all be points of this sample."""
         if points is self.points:
             return self
         rows = self.points.rows_of(points)
@@ -169,7 +170,7 @@ class Sample:
 
 
 class ScalarSample(Sample):
-    """A scalar field sampled at points, with values `(N,)`."""
+    """A scalar sampled at points, with values `(N,)`."""
 
     def mean(self):
         """Return the mean over all points."""
@@ -185,20 +186,8 @@ class ScalarSample(Sample):
 
 
 class VelocitySample(Sample):
-    """A velocity field sampled at points, with values `(N, 2)`."""
+    """A velocity sampled at points, with values `UV (N, 2)`."""
 
     def speed(self):
         """Return the speed as a scalar sample."""
         return ScalarSample(self.points, self.values.norm(dim=-1), self.units)
-
-    def frame_means(self):
-        """Return a sample where every velocity is the mean velocity of its frame.
-
-        As an estimate of this sample it is a baseline: one that does worse tells less
-        than the mean wind.
-        """
-        means = torch.empty_like(self.values)
-        for time in self.points.T.unique():
-            inside = self.points.T == time
-            means[inside] = self.values[inside].mean(dim=0)
-        return self.replace(self.points, means)

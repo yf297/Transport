@@ -5,7 +5,7 @@ figures of the paper's HRRR section follow.
 """
 
 # Side of each square region, in km.
-SIDE = 450
+SIDE = 420
 # Pressure level of every case, in mb.
 LEVEL = 450
 # Hour of the first image of every case, in UTC.
@@ -21,10 +21,10 @@ VARIABLE = "dewpoint"
 # for its coordinates), `center` is (longitude, latitude) and `date` the day. A case can
 # also set its own "side" in km.
 CASES = [
-   # {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18"},
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20"},
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22"},
-   # {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-24"},
+    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-24"},
 
 
 
@@ -49,7 +49,7 @@ MODEL = {
 FIT = {
     # None fits all the points at every step. A number fits that many random points.
     "batch_size": None,
-    "max_steps": 10,
+    "max_steps": 400,
     "lr_flow": 0.004,
     "lr_covariance": 0.02,
     "lr_noise": 0.01,
@@ -61,7 +61,7 @@ DRIFT = {
     "stride_km": 30,
     "bandwidth_km": 12,
     "smoothness": 1.5,
-    "max_steps": 10,
+    "max_steps": 100,
     "chunk": 64,
 }
 # TV-L1 is fit with each of these weights of matching the images, and the one with the

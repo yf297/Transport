@@ -1,29 +1,27 @@
-"""Gaussian process for a scalar field carried by a flow."""
+"""Gaussian process for a scalar carried by a flow."""
 
 import math
 
 import gpytorch
 import torch
+from torch import nn
 
 from .units import HOUR
 
-# The scalar may not forget faster than this. It applies to data with times in seconds.
-_MIN_TIME_LENGTHSCALE = 2 * HOUR
+# The lengthscale of time stays above this, for data with times in seconds.
+MIN_TIME_LENGTHSCALE = 2 * HOUR
 
 
 class TransportGP(gpytorch.models.ExactGP):
-    """GP whose covariance is a `TransportKernel` over the Lagrangian coordinates.
+    """GP of a scalar whose covariance is a `TransportKernel` on the flow's output.
 
     The flow takes (t, x) to (t, a), where a is the position at time zero. The covariance
-    of two points is the variance times the kernel at their (t, a), and every observation
-    also has its own independent noise.
+    is the variance times the kernel at (t, a), plus independent noise at every point.
 
-    The arguments are in the units of the data. `smoothness` is 0.5, 1.5 or 2.5, and it and
-    `mean` stay fixed. The others are starting values that the fit trains, and the
-    properties below return their current values. `lengthscale` is the starting lengthscale
-    of space, the same everywhere and in every direction, and the lengthscale matrix has
-    `lengthscale_per_side` x `lengthscale_per_side` centers. The time lengthscale cannot go
-    below `_MIN_TIME_LENGTHSCALE`.
+    The arguments are in the units of the data. `smoothness` (0.5, 1.5 or 2.5) and `mean`
+    stay fixed. The others are starting values that the fit trains, and the properties
+    return their current values. `lengthscale` is the starting lengthscale of space, the
+    same everywhere, and its matrix has `lengthscale_per_side` centers along each side.
     """
 
     def __init__(
@@ -44,16 +42,16 @@ class TransportGP(gpytorch.models.ExactGP):
         # The kernel sees the scalar with mean 0 and starting variance 1.
         self.spread = math.sqrt(variance)
         scaling = flow.scaling
-        # Synthetic data has no hours, so there the time lengthscale only has to be positive.
-        min_time = 0.0
+        # Synthetic data has no hours, so there the lengthscale of time is only positive.
+        min_time_lengthscale = 0.0
         if scaling.time_units == "s":
-            min_time = _MIN_TIME_LENGTHSCALE / scaling.time_scale
+            min_time_lengthscale = MIN_TIME_LENGTHSCALE / scaling.time_scale
         kernel = TransportKernel(
-            smoothness,
             scaling,
-            lengthscale_per_side,
+            smoothness,
             lengthscale / scaling.length_scale,
-            min_time,
+            min_time_lengthscale,
+            lengthscale_per_side,
         )
         kernel.lengthscale = time_lengthscale / scaling.time_scale
         self.mean_module = gpytorch.means.ZeroMean()
@@ -69,17 +67,14 @@ class TransportGP(gpytorch.models.ExactGP):
 
     @property
     def lengthscale_range(self):
-        """The smallest and largest lengthscale of space, in the units of the points.
-
-        They are taken over the centers of the lengthscale matrix and over all directions.
-        """
+        """The smallest and largest lengthscale of space, in the length units of the points."""
         low, high = self.covar_module.base_kernel.lengthscale_matrix.range()
         length_scale = self.flow.scaling.length_scale
         return low * length_scale, high * length_scale
 
     @property
     def time_lengthscale(self):
-        """The lengthscale in time, in the time units of the points."""
+        """The lengthscale of time, in the time units of the points."""
         return self.covar_module.base_kernel.lengthscale.item() * self.flow.scaling.time_scale
 
     @property
@@ -100,7 +95,7 @@ class TransportGP(gpytorch.models.ExactGP):
         return gpytorch.distributions.MultivariateNormal(mean, covariance)
 
     def loss(self, TXY, Z):
-        """Return the negative log likelihood per point of `Z` at `TXY`, in model units."""
+        """Return the negative log likelihood per point of `Z (N,)` at `TXY (N, 3)`."""
         prior = self.forward(TXY)
         # The distribution of the observations: the prior with the noise added.
         marginal = self.likelihood.marginal(prior)
@@ -110,30 +105,36 @@ class TransportGP(gpytorch.models.ExactGP):
 class TransportKernel(gpytorch.kernels.Kernel):
     """Nonstationary Matérn of Paciorek and Schervish (2006) at points (t, a), with variance 1.
 
-    Each position a has a lengthscale matrix L(a), and a pair of points uses M, the mean of
-    its two matrices. The squared distance of the pair is its squared time gap over l0^2,
-    plus (a - b)^T M^-1 (a - b). The kernel is the Matérn correlation at that distance,
-    times |L(a)|^(1/4) |L(b)|^(1/4) / |M|^(1/2), which is 1 when the two matrices agree.
+    Each position a has a lengthscale matrix L(a), and a pair of points uses the mean M of
+    its two matrices. The squared distance of a pair is its squared time gap over l0^2 plus
+    (a - b)^T M^-1 (a - b). The kernel is the Matérn correlation at that distance times
+    |L(a)|^(1/4) |L(b)|^(1/4) / |M|^(1/2), which is 1 when the two matrices agree.
 
-    The `lengthscale` that GPyTorch keeps for this kernel is l0, the lengthscale of time,
-    which stays above `min_time_lengthscale`. `lengthscale_matrix` is the
-    `LengthscaleMatrix` of space, which starts at `lengthscale`^2 times the identity
-    everywhere. All are in model units.
+    GPyTorch's `lengthscale` of this kernel is l0, the lengthscale of time, which stays
+    above `min_time_lengthscale`. `lengthscale_matrix` is the `LengthscaleMatrix` of space,
+    which starts at `lengthscale`^2 times the identity. All are in model units.
     """
 
     has_lengthscale = True
 
-    def __init__(self, smoothness, scaling, per_side, lengthscale, min_time_lengthscale):
+    def __init__(
+        self,
+        scaling,
+        smoothness,
+        lengthscale,
+        min_time_lengthscale,
+        lengthscale_per_side,
+    ):
         constraint = gpytorch.constraints.GreaterThan(min_time_lengthscale)
         super().__init__(lengthscale_constraint=constraint)
         self.smoothness = smoothness
-        self.lengthscale_matrix = LengthscaleMatrix(scaling, per_side, lengthscale)
+        self.lengthscale_matrix = LengthscaleMatrix(scaling, lengthscale, lengthscale_per_side)
 
     def forward(self, x1, x2, diag=False, **params):
         """Return the kernel `(N, M)` of the points `x1 (N, 3)` and `x2 (M, 3)`.
 
-        With `diag`, the two have as many points, and the result `(N,)` is the kernel of
-        each point of `x1` and the same point of `x2`.
+        With `diag`, the result `(N,)` is the kernel of each point of `x1` and the same
+        point of `x2`.
         """
         matrix1 = self.lengthscale_matrix(x1[:, 1:])
         matrix2 = self.lengthscale_matrix(x2[:, 1:])
@@ -144,8 +145,8 @@ class TransportKernel(gpytorch.kernels.Kernel):
             matrix1 = matrix1[:, None, :]
             matrix2 = matrix2[None, :, :]
         mean = (matrix1 + matrix2) / 2
-        xx, xy, yy = mean.unbind(-1)
-        gap_t, gap_x, gap_y = (x1 - x2).unbind(-1)
+        xx, xy, yy = mean.unbind(dim=-1)
+        gap_t, gap_x, gap_y = (x1 - x2).unbind(dim=-1)
         time_gap = (gap_t / self.lengthscale[0, 0]).square()
         # (a - b)^T M^-1 (a - b), with the inverse of the 2 x 2 matrix written out.
         position_gap = yy * gap_x.square() - 2 * xy * gap_x * gap_y + xx * gap_y.square()
@@ -154,25 +155,25 @@ class TransportKernel(gpytorch.kernels.Kernel):
         distance = (time_gap + position_gap).clamp_min(1e-12).sqrt()
         agreement = (_determinant(matrix1) * _determinant(matrix2)).pow(0.25)
         agreement = agreement / _determinant(mean).sqrt()
-        return agreement * _matern(distance, self.smoothness)
+        return agreement * matern(distance, self.smoothness)
 
 
-class LengthscaleMatrix(torch.nn.Module):
+class LengthscaleMatrix(nn.Module):
     """A positive definite 2 x 2 matrix that varies smoothly with the position at time zero.
 
-    The region of the scaling is cut into `per_side` x `per_side` equal cells, with a fixed
-    center in the middle of each. Center i has a lower triangular matrix T_i, and the matrix
-    at a position is a weighted average of the T_i T_i^T. The weights are Gaussian bumps
-    around the centers, exp(-distance^2 / width^2), scaled to add up to 1, where `width` is
-    half the longer side of a cell.
+    The region of the scaling is cut into `per_side` x `per_side` equal cells, with a
+    center in the middle of each. The matrix at a position is a weighted average of the
+    T_i T_i^T of the centers, where T_i is lower triangular. The weights are Gaussian
+    bumps, exp(-distance^2 / width^2), scaled to add up to 1, where `width` is half the
+    longer side of a cell.
 
     `coef (K, 3)` holds for each center the logarithm of the first diagonal entry of T_i,
-    its entry below the diagonal, and the logarithm of its second diagonal entry. Every T_i
-    starts at `lengthscale` times the identity, and only `coef` is trained. A symmetric
-    matrix is kept as its three entries (xx, xy, yy). Positions are in model units.
+    its entry below the diagonal and the logarithm of its second diagonal entry. Every T_i
+    starts at `lengthscale` times the identity. A symmetric matrix is kept as its three
+    entries (xx, xy, yy). Positions are in model units.
     """
 
-    def __init__(self, scaling, per_side, lengthscale):
+    def __init__(self, scaling, lengthscale, per_side):
         super().__init__()
         widths = scaling.sides / per_side
         steps = torch.arange(per_side) + 0.5
@@ -185,10 +186,10 @@ class LengthscaleMatrix(torch.nn.Module):
         coef = torch.zeros(per_side**2, 3)
         coef[:, 0] = math.log(lengthscale)
         coef[:, 2] = math.log(lengthscale)
-        self.coef = torch.nn.Parameter(coef)
+        self.coef = nn.Parameter(coef)
 
-    def forward(self, A):
-        """Return the matrices `(N, 3)` at the positions `A (N, 2)`."""
+    def forward(self, positions):
+        """Return the matrices `(N, 3)` at `positions (N, 2)`."""
         first = self.coef[:, 0].exp()
         below = self.coef[:, 1]
         second = self.coef[:, 2].exp()
@@ -198,7 +199,7 @@ class LengthscaleMatrix(torch.nn.Module):
         yy = below.square() + second.square()
         at_centers = torch.stack((xx, xy, yy), dim=-1)
         # The square root in `torch.cdist` has no finite gradient at a center.
-        squared = (A[:, None, :] - self.centers[None]).square().sum(-1)
+        squared = (positions[:, None, :] - self.centers[None, :, :]).square().sum(dim=-1)
         weights = torch.softmax(-squared / self.width**2, dim=1)
         return weights @ at_centers
 
@@ -207,7 +208,7 @@ class LengthscaleMatrix(torch.nn.Module):
 
         The lengthscales of a matrix are the square roots of its two eigenvalues.
         """
-        xx, xy, yy = self(self.centers).unbind(-1)
+        xx, xy, yy = self.forward(self.centers).unbind(dim=-1)
         # The eigenvalues of a symmetric 2 x 2 matrix are `middle` - and + `radius`.
         middle = (xx + yy) / 2
         radius = (((xx - yy) / 2).square() + xy.square()).sqrt()
@@ -216,13 +217,7 @@ class LengthscaleMatrix(torch.nn.Module):
         return smallest.item(), largest.item()
 
 
-def _determinant(matrix):
-    """Return the determinants of symmetric 2 x 2 matrices kept as `(..., 3)`."""
-    xx, xy, yy = matrix.unbind(-1)
-    return xx * yy - xy.square()
-
-
-def _matern(distance, smoothness):
+def matern(distance, smoothness):
     """Return the Matérn correlation at scaled distances, for smoothness 0.5, 1.5 or 2.5."""
     if smoothness == 0.5:
         return torch.exp(-distance)
@@ -240,3 +235,9 @@ def exact():
         covar_root_decomposition=False,
         solves=False,
     )
+
+
+def _determinant(matrix):
+    """Return the determinants of symmetric 2 x 2 matrices kept as `(..., 3)`."""
+    xx, xy, yy = matrix.unbind(dim=-1)
+    return xx * yy - xy.square()

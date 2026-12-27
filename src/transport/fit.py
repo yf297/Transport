@@ -1,10 +1,4 @@
-"""Fit of a transport GP to a scalar sample.
-
-The fit takes `max_steps` steps of Adam, and step 0 only reports the starting values. Every
-step uses all the points, or a random batch of them that is drawn anew at every step. Every
-learning rate starts at its largest value and falls in a straight line, which is a
-polynomial decay of power 1, to reach zero after the last step.
-"""
+"""Fit of a transport GP to a scalar sample by maximum likelihood."""
 
 import torch
 
@@ -26,10 +20,11 @@ def fit_scalar(
 ):
     """Fit the flow and the covariance of `gp` to a scalar by maximum likelihood.
 
-    Each step uses every point of the scalar if `batch_size` is None. Otherwise it uses
-    `batch_size` of them, drawn at random over all the times and positions, without taking
-    a point twice. The velocity sample `reference` is only compared with the estimate in
-    the report, every `log_every` steps.
+    The fit takes `max_steps` steps of Adam, and step 0 only reports the starting values.
+    Each step uses every point if `batch_size` is None, and otherwise `batch_size` points
+    drawn at random over all times and positions. Every learning rate falls in a straight
+    line to zero after the last step. The report, every `log_every` steps, compares the
+    estimate with the velocity sample `reference` if there is one.
     """
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
@@ -52,8 +47,7 @@ def fit_scalar(
                     if batch_size is None:
                         loss = gp.loss(TXY, Z)
                     else:
-                        # The rows are drawn on the CPU, so that a seed gives the same
-                        # batches on every device.
+                        # Drawn on the CPU, so a seed gives the same batches on any device.
                         rows = torch.randperm(len(TXY))[:batch_size].to(device)
                         loss = gp.loss(TXY[rows], Z[rows])
                     loss.backward()
@@ -82,14 +76,10 @@ def _report_rates(optimizer):
 
 def _report_gp(gp, scalar):
     """Print the parameters of the GP in the units of the data."""
-    time = _quantity(gp.time_lengthscale, scalar.points.time_units)
-    if scalar.points.time_units == "s":
-        time = _quantity(gp.time_lengthscale / HOUR, "hours")
     squared_units = None
     if scalar.units is not None:
         squared_units = f"({scalar.units})^2"
     print(f"  Variance: {_quantity(gp.variance, squared_units)}")
-    print(f"  Noise variance: {_quantity(gp.noise_variance, squared_units)}")
     low, high = gp.lengthscale_range
     length_units = scalar.points.length_units
     if length_units == "m":
@@ -97,7 +87,11 @@ def _report_gp(gp, scalar):
         high = high / KM
         length_units = "km"
     print(f"  Lengthscale in space: from {low:.4g} to {_quantity(high, length_units)}")
+    time = _quantity(gp.time_lengthscale, scalar.points.time_units)
+    if scalar.points.time_units == "s":
+        time = _quantity(gp.time_lengthscale / HOUR, "hours")
     print(f"  Lengthscale in time: {time}")
+    print(f"  Noise variance: {_quantity(gp.noise_variance, squared_units)}")
 
 
 def _report_error(flow, reference, device):
