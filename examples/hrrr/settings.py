@@ -13,7 +13,7 @@ START_HOUR = 4
 # Hours after the first image.
 HOURS = 4
 # Keep every FACTOR-th point of HRRR's 3 km grid.
-FACTOR = 3
+FACTOR = 4
 # The scalar: "water_vapor" or "dewpoint".
 VARIABLE = "dewpoint"
 
@@ -21,10 +21,10 @@ VARIABLE = "dewpoint"
 # for its coordinates), `center` is (longitude, latitude) and `date` the day. A case can
 # also set its own "side" in km.
 CASES = [
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18"},
+   # {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18"},
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20"},
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-22"},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-24"},
+   # {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-24"},
 
 
 
@@ -47,8 +47,9 @@ MODEL = {
     "lengthscale_per_side": 8,
 }
 FIT = {
-    "batch_size": 4096,
-    "max_steps": 600,
+    # None fits all the points at every step. A number fits that many random points.
+    "batch_size": None,
+    "max_steps": 10,
     "lr_flow": 0.004,
     "lr_covariance": 0.02,
     "lr_noise": 0.01,
@@ -60,7 +61,7 @@ DRIFT = {
     "stride_km": 30,
     "bandwidth_km": 12,
     "smoothness": 1.5,
-    "max_steps": 100,
+    "max_steps": 10,
     "chunk": 64,
 }
 # TV-L1 is fit with each of these weights of matching the images, and the one with the

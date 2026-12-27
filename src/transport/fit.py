@@ -1,10 +1,9 @@
 """Fit of a transport GP to a scalar sample.
 
-The fit takes `max_steps` steps of Adam on batches of points, drawn anew at every step,
-and step 0 only reports the starting values. A batch takes the pixels nearest to scrambled
-Sobol points, each at every time. Every learning rate starts at its largest value and falls
-in a straight line, which is a polynomial decay of power 1, to reach zero after the last
-step.
+The fit takes `max_steps` steps of Adam, and step 0 only reports the starting values. Every
+step uses all the points, or a random batch of them that is drawn anew at every step. Every
+learning rate starts at its largest value and falls in a straight line, which is a
+polynomial decay of power 1, to reach zero after the last step.
 """
 
 import torch
@@ -27,20 +26,13 @@ def fit_scalar(
 ):
     """Fit the flow and the covariance of `gp` to a scalar by maximum likelihood.
 
-    The scalar must be on a regular grid. Each step uses one batch of about `batch_size`
-    points: the pixels nearest to scrambled Sobol points, each at every time. None takes
-    512 pixels at every time. The pixels are spread the most evenly when their number,
-    `batch_size` over the number of times, is a power of two.
-    The velocity sample `reference` is only compared with the estimate in the report, every
-    `log_every` steps.
+    Each step uses every point of the scalar if `batch_size` is None. Otherwise it uses
+    `batch_size` of them, drawn at random over all the times and positions, without taking
+    a point twice. The velocity sample `reference` is only compared with the estimate in
+    the report, every `log_every` steps.
     """
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
-    n_times, n_y, n_x = scalar.points.grid
-    if batch_size is None:
-        batch_size = 512 * n_times
-    # Every pixel is taken at all times, so this rounds the batch down to whole pixels.
-    n_pixels = min(batch_size // n_times, n_y * n_x)
 
     gp.to(device)
     gp.train()
@@ -56,10 +48,14 @@ def fit_scalar(
         with exact():
             for step in range(max_steps + 1):
                 if step > 0:
-                    rows = _sobol_rows(scalar.points.grid, n_pixels, torch.default_generator)
-                    rows = rows.to(device)
                     optimizer.zero_grad()
-                    loss = gp.loss(TXY[rows], Z[rows])
+                    if batch_size is None:
+                        loss = gp.loss(TXY, Z)
+                    else:
+                        # The rows are drawn on the CPU, so that a seed gives the same
+                        # batches on every device.
+                        rows = torch.randperm(len(TXY))[:batch_size].to(device)
+                        loss = gp.loss(TXY[rows], Z[rows])
                     loss.backward()
                     optimizer.step()
                     scheduler.step()
@@ -74,25 +70,6 @@ def fit_scalar(
     finally:
         # Return the model to the CPU even when training is interrupted.
         gp.cpu()
-
-
-def _sobol_rows(grid, n_pixels, generator):
-    """Return the rows, at every time, of the pixels nearest to scrambled Sobol points.
-
-    `n_pixels` Sobol points are drawn over the y-x grid, scrambled with a seed taken from
-    `generator`, and each is rounded to a pixel. A pixel that two points share is taken
-    once, so a batch can be a little short. `grid` is (n_times, n_y, n_x), with x varying
-    fastest.
-    """
-    n_times, n_y, n_x = grid
-    seed = torch.randint(2**31 - 1, (1,), generator=generator).item()
-    engine = torch.quasirandom.SobolEngine(2, scramble=True, seed=seed)
-    # In double precision every point is below 1, so every pixel is on the grid.
-    u = engine.draw(n_pixels, dtype=torch.float64)
-    pixels = (u[:, 0] * n_y).long() * n_x + (u[:, 1] * n_x).long()
-    pixels = torch.unique(pixels)
-    first_rows = n_y * n_x * torch.arange(n_times)
-    return (first_rows[:, None] + pixels[None, :]).reshape(-1)
 
 
 def _report_rates(optimizer):

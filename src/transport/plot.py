@@ -44,8 +44,8 @@ _SEEDS_PER_SIDE = 9
 _SEED_MARGIN = 0.06
 # The widths of the streamlines at rest and at the highest speed.
 _STREAM_WIDTHS = (0.2, 1.35)
-# Scalar panels draw an image, in colors that are all far from the map's blues.
-_SCALAR_CMAP = "YlOrRd"
+# Scalar panels draw an image, from black through purple and orange to a pale yellow.
+_SCALAR_CMAP = "magma"
 # Streamlines go from a blue near the map's to almost white as the speed grows.
 _SPEED_CMAP = matplotlib.colors.LinearSegmentedColormap.from_list(
     "speed",

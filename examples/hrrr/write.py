@@ -18,7 +18,7 @@ and from the comparison of `compare.py`:
 
     comparison_numbers.tex   the commands of the comparison, such as \hrrrBestAmong
     compare_table.tex        the table of the comparison
-    speed_scatter.pdf        its two figures
+    speed_error.pdf          its two figures
     rmse_against_rms.pdf
 
 The comparison is written only if it was made from the saved fit. After a new fit, its
@@ -283,8 +283,6 @@ def numbers(summaries, settings):
     text += _command("Centers", model["lengthscale_per_side"])
     text += _command("MinTimeLengthscale", f"{model['min_time_lengthscale_hours']:g}")
     text += _command("Steps", f"{fit['max_steps']:,}")
-    text += _command("Batch", f"{fit['batch_size']:,}")
-    text += _command("BatchLocations", f"{fit['batch_size'] // n_images:,}")
 
     text += "\n% The fits of the transport model.\n"
     text += _command("Rmse", span([s["rmse"] for s in summaries], 1))
@@ -324,6 +322,8 @@ def comparison_numbers(summaries, settings):
     )
     attachments = [f"{value:g}" for value in settings["OPTICAL_FLOW"]["attachments"]]
     text += _command("Attachments", ", ".join(attachments))
+    text += _command("SpeedBin", f"{settings['SPEED_BIN']:g}")
+    text += _command("FewestPoints", settings["FEWEST_POINTS"])
     # The slowest and the fastest case, by the RMS of the HRRR wind on the common set.
     by_speed = sorted(summaries, key=_rms_common)
     slowest = by_speed[0]
@@ -576,7 +576,7 @@ def write_paper():
     text = comparison_numbers(summaries, comparison["settings"])
     (GENERATED / "comparison_numbers.tex").write_text(text)
     (GENERATED / "compare_table.tex").write_text(compare_table(summaries))
-    shutil.copyfile(folder / "speed_scatter.pdf", GENERATED / "speed_scatter.pdf")
+    shutil.copyfile(folder / "speed_error.pdf", GENERATED / "speed_error.pdf")
     figure_rmse_against_rms(summaries, GENERATED / "rmse_against_rms.pdf")
     print(f"wrote the comparison in {GENERATED} from {folder}")
 

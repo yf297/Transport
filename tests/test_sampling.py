@@ -1,11 +1,11 @@
-"""Tests of the batches of `fit_scalar`."""
+"""Tests of the points that `fit_scalar` uses at each step."""
 
 import unittest
 
 import torch
 
 import transport
-from transport.fit import _sobol_rows
+
 
 def grid_points(grid):
     """Return points whose coordinates are their own indices (t, j, i) on the grid."""
@@ -17,7 +17,7 @@ def grid_points(grid):
     )
 
 
-def small_fit(points, batch_size=60):
+def small_fit(points, batch_size):
     """Fit a small GP to random values at `points` for two steps."""
     torch.manual_seed(0)
     scalar = transport.ScalarSample(points, torch.randn(len(points.TXY)), None)
@@ -40,62 +40,16 @@ def small_fit(points, batch_size=60):
     )
 
 
-class SobolRowsTest(unittest.TestCase):
-    """Check the rows that one batch takes."""
-
-    def test_batch(self):
-        """A batch has distinct rows on the grid, and the same pixels at every time."""
-        grid = (5, 160, 160)
-        n_times, n_y, n_x = grid
-        rows = _sobol_rows(grid, 512, torch.Generator().manual_seed(3))
-
-        # The rows are valid and distinct.
-        self.assertGreaterEqual(rows.min().item(), 0)
-        self.assertLess(rows.max().item(), n_times * n_y * n_x)
-        self.assertEqual(len(rows.unique()), len(rows))
-
-        # Pixels that two points share are taken once, so a batch can be a little short.
-        n_pixels = len(rows) // n_times
-        self.assertEqual(len(rows), n_times * n_pixels)
-        self.assertLessEqual(n_pixels, 512)
-        self.assertGreater(n_pixels, 480)
-
-        # Each time has the same pixels, and the times are in order.
-        by_time = rows.unflatten(0, (n_times, n_pixels))
-        for time in range(n_times):
-            self.assertTrue((by_time[time] // (n_y * n_x) == time).all())
-            self.assertTrue(torch.equal(by_time[time] % (n_y * n_x), by_time[0]))
-
-    def test_same_seed(self):
-        """Two calls with the same generator seed give the same rows."""
-        grid = (5, 160, 160)
-        first = _sobol_rows(grid, 512, torch.Generator().manual_seed(3))
-        second = _sobol_rows(grid, 512, torch.Generator().manual_seed(3))
-        self.assertTrue(torch.equal(first, second))
-
-    def test_every_pixel_is_reached(self):
-        """Over many draws every pixel is taken, those at the edges included."""
-        grid = (2, 19, 23)
-        generator = torch.Generator()
-        taken = torch.zeros(2 * 19 * 23, dtype=torch.bool)
-        for draw in range(500):
-            taken[_sobol_rows(grid, 40, generator)] = True
-        self.assertTrue(taken.all())
-
-    def test_batches_change(self):
-        """Two draws from one generator take different pixels."""
-        generator = torch.Generator()
-        first = _sobol_rows((5, 200, 200), 800, generator)
-        second = _sobol_rows((5, 200, 200), 800, generator)
-        self.assertFalse(torch.equal(first, second))
-
-
 class FitSamplingTest(unittest.TestCase):
-    """Check that `fit_scalar` runs on its batches."""
+    """Check that `fit_scalar` runs on all the points and on batches of them."""
 
-    def test_fit_runs(self):
-        """A scalar on a grid is fit."""
-        small_fit(grid_points((3, 10, 12)))
+    def test_fit_on_all_points(self):
+        """Without a batch size, a scalar is fit on all its points."""
+        small_fit(grid_points((3, 10, 12)), batch_size=None)
+
+    def test_fit_on_batches(self):
+        """With a batch size, a scalar is fit on random batches."""
+        small_fit(grid_points((3, 10, 12)), batch_size=60)
 
 
 if __name__ == "__main__":

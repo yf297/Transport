@@ -22,7 +22,6 @@ import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from matplotlib.ticker import MaxNLocator
 
 import run
 import settings
@@ -30,9 +29,10 @@ import transport
 import write
 from transport import KM, plot
 
-# The line through a method's dots in the figure is a local fit. Its weights are Gaussian,
-# with this standard deviation as a fraction of the range of the HRRR speeds.
-SMOOTH_WIDTH = 0.15
+# The figure groups the points by the HRRR wind speed, in bins this wide, in the units of
+# the wind. A bin with fewer points than FEWEST_POINTS is not drawn.
+SPEED_BIN = 2.5
+FEWEST_POINTS = 30
 
 # ----------------------------------------------------------------------------- fits
 
@@ -145,92 +145,86 @@ def summarize(data):
 # ----------------------------------------------------------------------------- figure
 
 
-def smooth_line(x, y):
-    """Return a smooth line through the dots (x, y), as the x and the y of its points.
+def binned_quartiles(x, y):
+    """Return the quartiles of y in each bin of x, as (centers, quartiles).
 
-    The line is a local linear fit. At each of 60 values of x, it has the value there of
-    the straight line fit to the dots by least squares, with Gaussian weights centered
-    there. The values go from the 2nd to the 98th percentile of x, because the fit is
-    poor where the dots are few.
+    The bins are `SPEED_BIN` wide and start at zero. `centers` holds the middle of each
+    bin, and `quartiles (n_bins, 3)` the 25th, 50th and 75th percentiles of the y of its
+    points. A bin with fewer than `FEWEST_POINTS` points has NaN, so nothing is drawn there.
     """
-    width = SMOOTH_WIDTH * (x.max() - x.min())
-    line_x = np.linspace(np.quantile(x, 0.02), np.quantile(x, 0.98), 60)
-    line_y = []
-    for center in line_x:
-        weights = np.exp(-0.5 * ((x - center) / width) ** 2)
-        # `polyfit` multiplies the errors by its weights before squaring them.
-        slope, value = np.polyfit(x - center, y, 1, w=np.sqrt(weights))
-        line_y.append(value)
-    return line_x, line_y
+    n_bins = math.floor(x.max() / SPEED_BIN) + 1
+    bin_of_point = np.floor(x / SPEED_BIN)
+    centers = SPEED_BIN * (np.arange(n_bins) + 0.5)
+    quartiles = np.full((n_bins, 3), np.nan)
+    for number in range(n_bins):
+        inside = y[bin_of_point == number]
+        if len(inside) >= FEWEST_POINTS:
+            quartiles[number] = np.percentile(inside, (25, 50, 75))
+    return centers, quartiles
 
 
-def figure_speed_scatter(summaries, speeds):
-    """Draw the speed of each method's estimate against that of the HRRR wind, by point.
+def figure_speed_error(summaries, speeds):
+    """Draw the error of each method's speed against the HRRR wind speed, one panel per case.
 
-    `speeds` holds what `common_speeds` returns for every case. There is one panel per
-    case, in one row, with one dot per method at every point of the common set, in space
-    and time. A dot on the dashed line has equal speeds. Each method also has the smooth
-    line of `smooth_line` through its dots. The colors are those of the figure of the
-    RMSE. Return the figure.
+    `speeds` holds what `common_speeds` returns for every case. The points are those of
+    the common set, in space and time, in bins of the HRRR wind speed. Over the points of
+    each bin, each method has the median of its estimated speed minus the HRRR speed as a
+    line with markers, and a band from the 25th to the 75th percentile. On the dotted line
+    the speeds are equal. The colors are those of the figure of the RMSE. Return the
+    figure.
     """
     methods = write._methods(summaries)
     columns = len(summaries)
-    generator = np.random.default_rng(settings.SEED)
     with matplotlib.rc_context(plot._STYLE):
         fig, axes = plt.subplots(
             1,
             columns,
             figsize=(plot._PANEL_WIDTH * columns, plot._PANEL_HEIGHT),
+            sharey=True,
             squeeze=False,
             layout="constrained",
         )
-        for ax, summary, case in zip(axes[0], summaries, speeds):
-            x = case["hrrr"]
-            dots_x = []
-            dots_y = []
-            colors = []
+        for col in range(columns):
+            ax = axes[0, col]
+            x = speeds[col]["hrrr"]
             for key, name in methods:
-                dots_x.append(x)
-                dots_y.append(case[key])
-                colors.extend([write.METHOD_COLORS[key]] * len(x))
-            dots_x = np.concatenate(dots_x)
-            dots_y = np.concatenate(dots_y)
-            colors = np.array(colors)
-            # The dots are drawn in a shuffled order, so that no method's dots sit on top.
-            order = generator.permutation(len(dots_x))
-            ax.scatter(
-                dots_x[order],
-                dots_y[order],
-                c=colors[order],
-                s=3,
-                linewidths=0,
-                alpha=0.35,
-                rasterized=True,
+                error = speeds[col][key] - x
+                color = write.METHOD_COLORS[key]
+                # The points where the method has no estimate are left out.
+                known = ~np.isnan(error)
+                centers, quartiles = binned_quartiles(x[known], error[known])
+                ax.fill_between(
+                    centers,
+                    quartiles[:, 0],
+                    quartiles[:, 2],
+                    color=color,
+                    alpha=0.2,
+                    linewidth=0,
+                )
+                ax.plot(
+                    centers,
+                    quartiles[:, 1],
+                    color=color,
+                    linewidth=1.2,
+                    marker="o",
+                    markersize=2.5,
+                    label=name,
+                )
+            ax.axhline(0, color="#888888", linewidth=0.7, linestyle=":")
+            ax.set_title(
+                summaries[col]["label"],
+                fontsize=plot._STYLE["font.size"],
+                fontweight="semibold",
             )
-            for key, name in methods:
-                # The line leaves out the points where the method has no estimate.
-                known = ~np.isnan(case[key])
-                line_x, line_y = smooth_line(x[known], case[key][known])
-                # A wider white line under each line keeps it apart from the dots.
-                ax.plot(line_x, line_y, color="white", linewidth=3)
-                ax.plot(line_x, line_y, color=write.METHOD_COLORS[key], linewidth=1.5, label=name)
-            # Both axes run between the multiples of 5 that hold every dot.
-            low = 5 * math.floor(min(x.min(), np.nanmin(dots_y)) / 5)
-            high = 5 * math.ceil(max(x.max(), np.nanmax(dots_y)) / 5)
-            ax.plot([low, high], [low, high], color="#888888", linewidth=0.7, linestyle="--")
-            ax.set(xlim=(low, high), ylim=(low, high), aspect="equal")
-            # The same ticks on both axes, at round values.
-            ax.xaxis.set_major_locator(MaxNLocator(5, steps=[1, 2, 5, 10]))
-            ax.yaxis.set_major_locator(MaxNLocator(5, steps=[1, 2, 5, 10]))
             # The borders and the grid are as in the figure of the RMSE.
             ax.spines[["top", "right"]].set_visible(False)
             ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
-            ax.set_title(summary["label"], fontsize=plot._STYLE["font.size"], fontweight="semibold")
-        # One legend, in the first panel, where Matplotlib finds the fewest dots.
+        # One legend, in the first panel, where Matplotlib finds the most room.
         axes[0, 0].legend(frameon=False, loc="best", fontsize=plot._STYLE["xtick.labelsize"])
         units = summaries[0]["wind_units"]
         fig.supxlabel(f"HRRR wind speed ({units})", fontsize=plot._STYLE["font.size"])
-        fig.supylabel(f"Estimated wind speed ({units})", fontsize=plot._STYLE["font.size"])
+        # On two lines, because one line is longer than the panel is tall.
+        axes[0, 0].set_ylabel(f"Estimated minus\nHRRR speed ({units})")
         plt.close(fig)
     return fig
 
@@ -278,7 +272,11 @@ def compare(with_drift):
     # fit it was made from.
     saved = {
         "fit_time": fit["fit_time"],
-        "settings": {"OPTICAL_FLOW": settings.OPTICAL_FLOW},
+        "settings": {
+            "OPTICAL_FLOW": settings.OPTICAL_FLOW,
+            "SPEED_BIN": SPEED_BIN,
+            "FEWEST_POINTS": FEWEST_POINTS,
+        },
         "cases": summaries,
     }
     with open(folder / "comparison.json", "w") as file:
@@ -287,8 +285,8 @@ def compare(with_drift):
     # The figure names the cases and the methods as the paper does.
     labeled = write.merged(fit["cases"], summaries)
     write.label_cases(labeled)
-    fig = figure_speed_scatter(labeled, speeds)
-    fig.savefig(folder / "speed_scatter.pdf")
+    fig = figure_speed_error(labeled, speeds)
+    fig.savefig(folder / "speed_error.pdf")
     print(f"saved {folder}", flush=True)
     write.write_paper()
 
