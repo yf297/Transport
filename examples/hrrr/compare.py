@@ -237,7 +237,6 @@ def compare(with_drift):
 
     The drift model is fit only if `with_drift`.
     """
-    run.print_settings()
     folder = write.RESULTS
     with open(folder / "results.json") as file:
         fit = json.load(file)

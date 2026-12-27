@@ -91,7 +91,7 @@ def fit_transport(scalar, wind):
 
 
 def load_case(case):
-    """Load the scalar and the wind of one case, and print how fast the wind is.
+    """Load the scalar and the wind of one case, and print its size and how fast the wind is.
 
     Return them with the case's name, day and region, as a dictionary.
     """
@@ -106,6 +106,9 @@ def load_case(case):
         factor=settings.FACTOR,
         variable=settings.VARIABLE,
     )
+    n_times, n_y, n_x = scalar.points.grid
+    n_points = len(scalar.values)
+    print(f"{name}: {n_points:,} data points, {n_times} times of {n_x} by {n_y}", flush=True)
     speed = wind.speed()
     rms = speed.rms()
     highest = speed.values.max().item()
@@ -339,14 +342,6 @@ def figure_estimate(labels, winds, estimates):
 # ----------------------------------------------------------------------------- run
 
 
-def print_settings():
-    """Print every setting of settings.py, in its order, to check them before a run."""
-    for name, value in vars(settings).items():
-        if name.isupper():
-            print(f"{name} = {value}", flush=True)
-    print(flush=True)
-
-
 def data_settings():
     """Return the settings that decide the data of the cases, with the names of the cases.
 
@@ -365,7 +360,6 @@ def data_settings():
 
 def run():
     """Fit the transport model to every case, save the results and write them into the paper."""
-    print_settings()
     # Checked before any case is fit, so a wrong position does not cost a whole run.
     for position in settings.FIGURE_CASES:
         if not 0 <= position < len(settings.CASES):
@@ -421,7 +415,6 @@ def run():
 
 def look():
     """Load every case without fitting it, and write its figure and table into the paper."""
-    print_settings()
     summaries = []
     fields = []
     for case in settings.CASES:
