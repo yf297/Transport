@@ -7,7 +7,7 @@ import gpytorch
 import torch
 
 import transport
-from transport.gp import LengthscaleMatrix, matern
+from transport.model.gp import LengthscaleMatrix, matern
 
 
 def small_scalar():
@@ -189,7 +189,7 @@ class CovarianceTest(unittest.TestCase):
     def test_loss(self):
         """The loss is the negative log density of the values, with the noise, per point."""
         gp = small_gp(self.scalar, 3)
-        with torch.no_grad(), transport.gp.exact():
+        with torch.no_grad(), transport.model.gp.exact():
             gp.covar_module.base_kernel.lengthscale_matrix.coef.normal_()
             loss = gp.loss(self.TXY, self.Z)
             covariance = gp.forward(self.TXY).covariance_matrix

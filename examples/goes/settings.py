@@ -14,9 +14,9 @@ BAND = 8
 # Hour of the first image of every case, in UTC.
 START_HOUR = 8
 # Hours after the first image.
-HOURS = 4
+HOURS = 2
 # Minutes between the images kept: a multiple of 5, the minutes between CONUS images.
-MINUTES = 60
+MINUTES = 30
 # Keep every FACTOR-th pixel of the 2 km imagery.
 FACTOR = 8
 
@@ -25,10 +25,10 @@ CASES = [
     {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-18"},
     #{"place": "South Carolina", "center": (-82, 35), "date": "2024-09-19"},
     #{"place": "South Carolina", "center": (-82, 35), "date": "2024-09-20"},
-    {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-21"},
+   # {"place": "South Carolina", "center": (-82, 35), "date": "2024-09-21"},
 ]
 # Positions in CASES of the cases drawn in the figure of the cases.
-FIGURE_CASES = [0, 1]
+FIGURE_CASES = [0]
 
 # ----------------------------------------------------------------------------- transport fit
 

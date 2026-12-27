@@ -4,9 +4,9 @@ import gpytorch
 import torch
 from torch import nn
 
-from .gp import exact, matern
-from .samples import VelocitySample
-from .scaling import Scaling
+from ..model.gp import exact, matern
+from ..samples import VelocitySample
+from ..scaling import Scaling
 
 
 class Drift:

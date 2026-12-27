@@ -13,7 +13,7 @@ the **velocity** of that flow. The HRRR wind is used only to check the estimate.
 
 | Folder | Contents |
 | --- | --- |
-| `src/transport` | The package. |
+| `transport` | The package, with the subfolders `loaders`, `model` and `baselines`. |
 | `tests` | Its tests. |
 | `examples/hrrr` | The HRRR example of the paper: `settings.py`, `run.py`, `compare.py` and `write.py`. |
 | `examples/goes` | The GOES example: `settings.py` and `run.py`, which fits the cases and draws them for the paper. |
@@ -48,18 +48,18 @@ Inside `paper`, `main.tex` is the document, `sections` holds the files written b
 
 ## Reading order
 
-The package is in `src/transport`.
+The package is in `transport`.
 
 | File | Contents |
 | --- | --- |
 | `samples.py` | `Points` (rows of t, x, y) and the values measured there: `ScalarSample`, `VelocitySample`. |
 | `scaling.py` | `Scaling`, the conversion from the data's units to the model's units. |
-| `neural.py` | `NeuralFlow`: the flow, a network of invertible residual blocks, and its velocity, by differentiating it. |
-| `gp.py` | `TransportGP`, the Gaussian process over the flow's output, whose lengthscale changes from place to place. |
-| `fit.py` | `fit_scalar`, which fits the GP and its flow to a scalar. |
-| `drift.py`, `optical_flow.py` | The baselines: one constant velocity per small window, and TV-L1 optical flow. |
-| `hrrr.py`, `goes.py` | Loaders that download data and return samples. |
-| `plot.py` | `samples` (panels at chosen times) and `video` (an animation). |
+| `model/neural.py` | `NeuralFlow`: the flow, a network of invertible residual blocks, and its velocity, by differentiating it. |
+| `model/gp.py` | `TransportGP`, the Gaussian process over the flow's output, whose lengthscale changes from place to place. |
+| `model/fit.py` | `fit_scalar`, which fits the GP and its flow to a scalar. |
+| `baselines/drift.py`, `baselines/optical_flow.py` | The baselines: one constant velocity per small window, and TV-L1 optical flow. |
+| `loaders/hrrr.py`, `loaders/goes.py` | Loaders that download data and return samples. |
+| `plot.py` | `draw_scalar` and `draw_velocity`, which draw one panel of a figure at one time, and the key of the arrows. |
 | `units.py` | `KM`, `HOUR` and unit labels. |
 
 ## Units

@@ -6,7 +6,7 @@ import gpytorch
 import torch
 from torch import nn
 
-from .units import HOUR
+from ..units import HOUR
 
 # The lengthscale of time stays above this, for data with times in seconds.
 MIN_TIME_LENGTHSCALE = 2 * HOUR

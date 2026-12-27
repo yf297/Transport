@@ -6,8 +6,8 @@ import pandas as pd
 import torch
 import xarray as xr
 
-from .samples import Points, ScalarSample, VelocitySample
-from .units import HOUR, KM, readable_units
+from ..samples import Points, ScalarSample, VelocitySample
+from ..units import HOUR, KM, readable_units
 
 PLATE_CARREE = ccrs.PlateCarree()
 LAMBERT = ccrs.LambertConformal(

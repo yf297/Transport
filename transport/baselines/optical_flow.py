@@ -3,7 +3,7 @@
 import torch
 from skimage.registration import optical_flow_tvl1
 
-from .samples import VelocitySample
+from ..samples import VelocitySample
 
 
 class OpticalFlow:

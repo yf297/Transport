@@ -21,6 +21,8 @@ and from the comparison of `compare.py`:
 
 The comparison is written only if it was made from the saved fit. After a new fit, its
 files in the paper stay as they were until `compare.py` has run.
+
+The table of the fits is also printed as plain text, to read in the terminal.
 """
 
 import datetime
@@ -275,15 +277,16 @@ def numbers(summaries, settings):
     text += _command("ShownCases", phrases(shown))
 
     text += "\n% The settings of the transport model.\n"
-    model = first["model"]
+    flow = settings["FLOW"]
+    model = settings["MODEL"]
     fit = settings["FIT"]
-    text += _command("Blocks", model["n_blocks"])
-    text += _command("Depth", model["depth"])
-    text += _command("Width", model["hidden"])
-    text += _command("Lipschitz", f"{model['limit']:g}")
+    text += _command("Blocks", flow["n_blocks"])
+    text += _command("Depth", flow["depth"])
+    text += _command("Width", flow["hidden"])
+    text += _command("Lipschitz", f"{flow['limit']:g}")
     text += _command("Smoothness", fraction(model["smoothness"]))
     text += _command("Centers", model["lengthscale_per_side"])
-    text += _command("MinTimeLengthscale", f"{model['min_time_lengthscale_hours']:g}")
+    text += _command("MinTimeLengthscale", f"{settings['MIN_TIME_LENGTHSCALE_HOURS']:g}")
     text += _command("Steps", f"{fit['max_steps']:,}")
 
     text += "\n% The fits of the transport model.\n"
@@ -436,7 +439,7 @@ def fit_table(summaries):
             rows.append("\\midrule")
         cells = [
             _first_cell(summaries, i),
-            physical(s["sigma"] ** 2),
+            physical(s["variance"]),
             f"{s['time_lengthscale_hours']:.1f}",
             power_of_ten(s["noise_variance"]),
             f"{s['rms']:.2f}",
@@ -445,7 +448,7 @@ def fit_table(summaries):
         rows.append(" & ".join(cells) + " \\\\")
         cells = [
             "",
-            physical(pure["sigma"] ** 2),
+            physical(pure["variance"]),
             "$\\infty$",
             power_of_ten(pure["noise_variance"]),
             "",
@@ -453,6 +456,61 @@ def fit_table(summaries):
         ]
         rows.append(" & ".join(cells) + " \\\\")
     return _tabular(align, head, "\n".join(rows))
+
+
+def print_fit_table(summaries):
+    """Print the table of the fits as plain text, to read in the terminal.
+
+    It has the numbers of `fit_table`, with the two fits of a case named full and pure. A
+    star marks the lower RMSE of a case, where the paper's table has it in bold.
+    """
+    head = [
+        _first_column(summaries).lower(),
+        "fit",
+        "variance",
+        "l0 (h)",
+        "noise",
+        "RMS",
+        "RMSE",
+    ]
+    rows = [head]
+    for i, s in enumerate(summaries):
+        pure = s["pure"]
+        star = ""
+        pure_star = " *"
+        if s["rmse"] < pure["rmse"]:
+            star = " *"
+            pure_star = ""
+        cells = [
+            _first_cell(summaries, i),
+            "full",
+            significant(s["variance"], 3),
+            f"{s['time_lengthscale_hours']:.1f}",
+            significant(s["noise_variance"], 3),
+            f"{s['rms']:.2f}",
+            f"{s['rmse']:.2f}{star}",
+        ]
+        rows.append(cells)
+        cells = [
+            "",
+            "pure",
+            significant(pure["variance"], 3),
+            "inf",
+            significant(pure["noise_variance"], 3),
+            "",
+            f"{pure['rmse']:.2f}{pure_star}",
+        ]
+        rows.append(cells)
+
+    # Every column is as wide as its longest cell.
+    widths = []
+    for column in range(len(head)):
+        widths.append(max(len(row[column]) for row in rows))
+    for row in rows:
+        cells = []
+        for cell, width in zip(row, widths):
+            cells.append(cell.ljust(width))
+        print("  ".join(cells).rstrip(), flush=True)
 
 
 def _methods(summaries):
@@ -536,6 +594,7 @@ def write_paper():
     shutil.copyfile(folder / "cases.pdf", GENERATED / "cases.pdf")
     shutil.copyfile(folder / "estimate.pdf", GENERATED / "estimate.pdf")
     print(f"wrote the fit in {GENERATED} from {folder}")
+    print_fit_table(summaries)
 
     made_from = None
     if (folder / "comparison.json").exists():

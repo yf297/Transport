@@ -59,11 +59,10 @@ def fit_drift(data):
         tried.append(window_km)
         if window == windows[0]:
             common = drift.points
-            truth = data["wind"].at(common).values.numpy()
         for bandwidth in settings.DRIFT["bandwidths_km"]:
             drift.smooth(bandwidth * KM)
             estimate = drift.velocity.at(common)
-            rmse = run._rmse(estimate.values.numpy() - truth)
+            rmse = run.rmse(estimate, data["wind"])
             print(
                 f"{data['key']}: drift with window {window_km:g} km and bandwidth "
                 f"{bandwidth:g} km, RMSE {rmse:.2f}",
@@ -96,8 +95,8 @@ def fit_optical_flow(data):
         optical_flow.fit()
         tried = dict(data)
         tried["optical_flow"] = optical_flow.velocity
-        common, truth, estimates = common_winds(tried)
-        rmse = run._rmse(estimates["of"] - truth)
+        truth, estimates = common_winds(tried)
+        rmse = run.rmse(estimates["of"], truth)
         print(f"{data['key']}: TV-L1 with attachment {attachment:g}, RMSE {rmse:.2f}", flush=True)
         if rmse < lowest:
             lowest = rmse
@@ -109,37 +108,37 @@ def fit_optical_flow(data):
 
 
 def common_winds(data):
-    """Return the common set of one fitted case, and the winds on it.
+    """Return the winds of one fitted case on its common set.
 
     The common set is where every method has an estimate: the centers of the drift model's
-    largest window, or without it the points of optical flow. The winds are `(n, 2)` arrays: the
-    HRRR wind, and the estimates of the methods under their keys in `write.METHODS`.
+    largest window, or without it the points of optical flow. The winds are the HRRR wind,
+    and the estimates of the methods under their keys in `write.METHODS`.
     """
     with_drift = "drift" in data
     common = data["optical_flow"].points
     if with_drift:
         common = data["drift"].points
-    truth = data["wind"].at(common).values.numpy()
+    truth = data["wind"].at(common)
     estimates = {
-        "tr": data["estimate"].at(common).values.numpy(),
-        "of": data["optical_flow"].at(common).values.numpy(),
+        "tr": data["estimate"].at(common),
+        "of": data["optical_flow"].at(common),
     }
     if with_drift:
-        estimates["drift"] = data["drift"].values.numpy()
-    return common, truth, estimates
+        estimates["drift"] = data["drift"]
+    return truth, estimates
 
 
 def summarize(data):
     """Return the numbers the paper uses for the comparison of one case."""
-    common, truth, estimates = common_winds(data)
+    truth, estimates = common_winds(data)
     common_rmse = {}
-    for key, values in estimates.items():
-        common_rmse[key] = run._rmse(values - truth)
+    for key, estimate in estimates.items():
+        common_rmse[key] = run.rmse(estimate, truth)
     summary = {
         "key": data["key"],
-        "common_grid": list(common.grid),
-        "n_common": len(truth),
-        "rms_common": run._rmse(truth),
+        "common_grid": list(truth.points.grid),
+        "n_common": len(truth.values),
+        "rms_common": truth.speed().rms(),
         "common_rmse": common_rmse,
         "attachment": data["attachment"],
     }
@@ -167,10 +166,10 @@ def compare(with_drift):
 
     summaries = []
     for case in settings.CASES:
-        data = run.load_case(case)
-        wind = data["wind"]
-        values = estimates[data["key"]]
-        data["estimate"] = transport.VelocitySample(wind.points, values, wind.units)
+        scalar, wind = run.load_case(case)
+        key = run.case_key(case)
+        estimate = transport.VelocitySample(wind.points, estimates[key], wind.units)
+        data = {"key": key, "scalar": scalar, "wind": wind, "estimate": estimate}
         # Neither method draws random numbers today. The seed is set all the same, so that
         # a case's result can never depend on what ran before it.
         torch.manual_seed(settings.SEED)

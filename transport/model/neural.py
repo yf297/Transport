@@ -3,7 +3,7 @@
 import torch
 from torch import nn
 
-from .samples import VelocitySample
+from ..samples import VelocitySample
 
 
 class NeuralFlow(nn.Module):

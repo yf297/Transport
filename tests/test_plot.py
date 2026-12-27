@@ -4,11 +4,14 @@ import datetime
 import unittest
 
 import matplotlib
+import matplotlib.pyplot as plt
 import torch
 
 import transport
+from transport import plot
 from transport.samples import Points
 
+# No window opens for a figure.
 matplotlib.use("Agg")
 
 
@@ -40,57 +43,43 @@ class TimeLabelTest(unittest.TestCase):
         self.assertEqual(grid_points().time_label(7200.0), "hour 2")
 
 
-class SamplesTest(unittest.TestCase):
-    """Check the figures of `samples` and `video`."""
+class PanelsTest(unittest.TestCase):
+    """Check the panels of a scalar and of a velocity."""
 
     def setUp(self):
-        """Make two scalars in the same units, one in other units, and a velocity."""
+        """Make a scalar and two velocities at the same points, and a figure of two panels."""
         self.points = grid_points()
         generator = torch.Generator().manual_seed(0)
         values = torch.randn(len(self.points.TXY), generator=generator)
-        self.first = transport.ScalarSample(self.points, values, "K")
-        self.second = transport.ScalarSample(self.points, values + 5, "K")
-        self.other = transport.ScalarSample(self.points, 100 * values, "km")
-        self.velocity = random_velocity(self.points, 1)
+        self.scalar = transport.ScalarSample(self.points, values, "K")
+        self.first = random_velocity(self.points, 1)
+        self.second = random_velocity(self.points, 2)
+        self.extent = plot.map_extent(self.scalar)
+        self.fig, self.axes = plt.subplots(1, 2)
 
-    def test_style_stays_inside(self):
-        """The figure has the print sizes, and the global settings do not change."""
-        before = dict(matplotlib.rcParams)
-        fig = transport.plot.samples(self.first, self.velocity)
-        self.assertEqual(dict(matplotlib.rcParams), before)
-        self.assertEqual(fig.get_size_inches().tolist(), [4.2, 3.8])
-        fig.canvas.draw()
-        ax = fig.axes[0]
-        self.assertEqual(ax.xaxis.label.get_fontsize(), 7.5)
-        for label in ax.get_xticklabels():
-            self.assertEqual(label.get_fontsize(), 6.5)
+    def tearDown(self):
+        """Close the figure."""
+        plt.close(self.fig)
 
-    def test_shared_scales(self):
-        """Scalars in the same units share one color scale and one color bar."""
-        fig = transport.plot.samples(self.first, self.second, self.other, times=0)
-        images = []
-        for ax in fig.axes[:3]:
-            images.append(ax.collections[0])
-        pooled = torch.cat((self.first.values, self.second.values))
-        low = torch.quantile(pooled, 0.005).item()
-        high = torch.quantile(pooled, 0.995).item()
-        for image in images[:2]:
-            self.assertAlmostEqual(image.norm.vmin, low, places=4)
-            self.assertAlmostEqual(image.norm.vmax, high, places=4)
-        self.assertGreater(images[2].norm.vmax, 100)
-        # Three maps, and one color bar for each of the two units.
-        self.assertEqual(len(fig.axes), 5)
+    def test_scalar_colors(self):
+        """A scalar is an image in the colors of its scale, which leaves out the extremes."""
+        scale = plot.color_scale(self.scalar)
+        low = torch.quantile(self.scalar.values, 0.005).item()
+        high = torch.quantile(self.scalar.values, 0.995).item()
+        self.assertAlmostEqual(scale.norm.vmin, low, places=4)
+        self.assertAlmostEqual(scale.norm.vmax, high, places=4)
+        image = plot.draw_scalar(self.axes[0], self.scalar, 0.0, self.extent, scale)
+        self.assertIs(image.norm, scale.norm)
 
-    def test_video_frames(self):
-        """A video has a frame for every time, each with its own title and arrows."""
-        animation = transport.plot.video(self.velocity)
-        frames = animation._framedata
-        self.assertEqual(len(frames), 3)
-        owned = []
-        for frame in frames:
-            self.assertEqual(len(frame), 2)
-            owned.extend(frame)
-        self.assertEqual(len(owned), len(set(owned)))
+    def test_arrows_share_places_and_scale(self):
+        """Two velocities at the same points get arrows at the same places, on one scale."""
+        first = plot.draw_velocity(self.axes[0], self.first, 0.0, self.extent, plot.ARROW_COLOR)
+        second = plot.draw_velocity(self.axes[1], self.second, 0.0, self.extent, "orange")
+        # A frame has 192 points, more than the arrows drawn.
+        self.assertEqual(first.N, 150)
+        self.assertEqual(first.X.tolist(), second.X.tolist())
+        self.assertEqual(first.Y.tolist(), second.Y.tolist())
+        self.assertEqual(first.scale, second.scale)
 
 
 if __name__ == "__main__":

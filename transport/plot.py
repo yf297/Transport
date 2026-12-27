@@ -1,0 +1,200 @@
+"""Panels of samples on maps, sized for print."""
+
+import cartopy.feature
+import matplotlib.axes
+import matplotlib.cm
+import matplotlib.colors
+import numpy as np
+from matplotlib.ticker import MaxNLocator
+
+from .units import KM
+
+# The size of one panel with its labels, in inches.
+PANEL_WIDTH = 2.1
+PANEL_HEIGHT = 1.9
+# The font sizes in points. A figure is made inside `matplotlib.rc_context(STYLE)`.
+STYLE = {
+    "font.size": 7.5,
+    "xtick.labelsize": 6.5,
+    "ytick.labelsize": 6.5,
+}
+# Every panel draws over the same slate map.
+_MAP = {
+    "sea": "#3f5172",
+    "land": "#2f3b52",
+    "border": "#7486a8",
+    "coast_width": 0.55,
+    "state_width": 0.35,
+}
+# The arrows of a reference velocity are bright cyan.
+ARROW_COLOR = "#22d3ee"
+# The width of an arrow's shaft, as a fraction of the panel's width.
+_ARROW_WIDTH = 0.0051
+# An arrow's length is proportional to its speed. In every panel, an arrow at this speed,
+# in the units of the velocity, is this fraction of the panel's width long.
+_ARROW_SPEED = 20.0
+_ARROW_LENGTH = 0.12
+# A velocity panel draws arrows at this many of its points, picked at random.
+_N_ARROWS = 150
+# A title starts this far above its panel, as a fraction of the panel's height.
+_TITLE_HEIGHT = 1.03
+# Scalar panels draw an image, from black through purple and orange to a pale yellow.
+_SCALAR_CMAP = "magma"
+# Wider regions drop their state lines, which would crowd the arrows.
+_STATES_MAX_SIDE = 2500 * KM
+
+
+def map_extent(sample):
+    """Return the (left, right, bottom, top) that covers the sample's points."""
+    XY = sample.points.XY.numpy()
+    left, bottom = XY.min(axis=0)
+    right, top = XY.max(axis=0)
+    return left, right, bottom, top
+
+
+def color_scale(scalar):
+    """Return the color scale of a scalar, over all but the most extreme 1% of its values."""
+    values = scalar.values.numpy()
+    low, high = np.percentile(values[np.isfinite(values)], (0.5, 99.5))
+    norm = matplotlib.colors.Normalize(low, high)
+    return matplotlib.cm.ScalarMappable(norm=norm, cmap=_SCALAR_CMAP)
+
+
+def draw_scalar(ax, scalar, time, extent, scale):
+    """Draw a gridded scalar at `time` as an image on a map, under the time, and return it.
+
+    `extent` is the region of the map, as `map_extent` returns it, and `scale` the color
+    scale, as `color_scale` returns it.
+    """
+    _panel(ax, scalar.points, time, extent)
+    grid = scalar.points.grid
+    XY, values = _frame(scalar, time)
+    n_y = grid[1]
+    n_x = grid[2]
+    # A frame is n_y rows of n_x points, with x varying fastest.
+    x = XY[:n_x, 0]
+    y = XY[::n_x, 1]
+    image = values.reshape(n_y, n_x)
+    # Called on the plain Matplotlib axes, so that Cartopy does not transform the image.
+    return matplotlib.axes.Axes.pcolormesh(
+        ax,
+        x,
+        y,
+        image,
+        # Colors blend between the grid points, so a coarse grid does not look blocky.
+        shading="gouraud",
+        cmap=scale.cmap,
+        norm=scale.norm,
+        rasterized=True,
+        zorder=1,
+    )
+
+
+def draw_velocity(ax, velocity, time, extent, color):
+    """Draw a velocity at `time` as arrows on a map, under the time, and return them.
+
+    The arrows are at `_N_ARROWS` of the points, picked at random. The pick depends only
+    on the number of points, so two velocities at the same points get their arrows at the
+    same places. An arrow's length is proportional to its speed, and a speed has the same
+    length in every panel. `extent` is the region of the map, as `map_extent` returns it.
+    """
+    _panel(ax, velocity.points, time, extent)
+    XY, UV = _frame(velocity, time)
+    generator = np.random.default_rng(0)
+    rows = generator.permutation(len(XY))[:_N_ARROWS]
+    # Called on the plain Matplotlib axes, so that Cartopy does not transform the arrows.
+    # Matplotlib leaves out the arrows that are not finite.
+    return matplotlib.axes.Axes.quiver(
+        ax,
+        XY[rows, 0],
+        XY[rows, 1],
+        UV[rows, 0],
+        UV[rows, 1],
+        color=color,
+        angles="xy",
+        scale_units="width",
+        scale=_ARROW_SPEED / _ARROW_LENGTH,
+        pivot="mid",
+        # Matplotlib would otherwise replace the shortest arrows with dots.
+        minlength=0,
+        width=_ARROW_WIDTH,
+        # Head sizes are in shaft widths.
+        headwidth=5,
+        headlength=6,
+        headaxislength=5,
+        zorder=3,
+    )
+
+
+def draw_key(ax, arrows, units):
+    """Draw the key of `arrows` above the right of their panel: one arrow and its speed."""
+    label = f"{_ARROW_SPEED:g} {units}"
+    return ax.quiverkey(
+        arrows,
+        0.6,
+        _TITLE_HEIGHT + 0.035,
+        _ARROW_SPEED,
+        label,
+        labelpos="E",
+        coordinates="axes",
+        # The key is black, whatever the color of the arrows.
+        color="black",
+    )
+
+
+def _panel(ax, points, time, extent):
+    """Draw the map of a panel, and the time above its left."""
+    _map(ax, points.proj, extent)
+    ax.text(0, _TITLE_HEIGHT, points.time_label(time), transform=ax.transAxes)
+
+
+def _map(ax, proj, extent):
+    """Set the region and labels of a panel, and draw the map when there is a projection."""
+    left, right, bottom, top = extent
+    ax.set(xlim=(left, right), ylim=(bottom, top), aspect="equal")
+    ax.set_facecolor(_MAP["sea"])
+    if proj is None:
+        ax.set(xlabel="x", ylabel="y")
+        ax.locator_params(nbins=5)
+        return
+
+    ax.set(xlabel="x (km)", ylabel="y (km)")
+    land = cartopy.feature.LAND.with_scale("50m")
+    ax.add_feature(land, facecolor=_MAP["land"], zorder=0.5)
+    # Natural Earth counts lakes as land, so they are filled like the sea.
+    lakes = cartopy.feature.LAKES.with_scale("50m")
+    ax.add_feature(lakes, facecolor=_MAP["sea"], zorder=0.6)
+    coastline = cartopy.feature.COASTLINE.with_scale("50m")
+    for shore in (coastline, lakes):
+        ax.add_feature(
+            shore,
+            facecolor="none",
+            edgecolor=_MAP["border"],
+            linewidth=_MAP["coast_width"],
+            zorder=1.5,
+        )
+    if max(right - left, top - bottom) <= _STATES_MAX_SIDE:
+        states = cartopy.feature.STATES.with_scale("50m")
+        ax.add_feature(
+            states,
+            facecolor="none",
+            edgecolor=_MAP["border"],
+            linewidth=_MAP["state_width"],
+            zorder=1.5,
+        )
+
+    # The labels measure distance from the lower-left corner.
+    for axis, start, stop in ((ax.xaxis, left, right), (ax.yaxis, bottom, top)):
+        span = stop - start
+        offsets = MaxNLocator(nbins=5).tick_values(0, span)
+        offsets = offsets[(offsets >= 0) & (offsets <= span)]
+        # Cartopy hides the axes by default.
+        axis.set_visible(True)
+        axis.set_ticks(start + offsets)
+        axis.set_ticklabels([f"{offset / KM:g}" for offset in offsets])
+
+
+def _frame(sample, time):
+    """Return the positions `(n, 2)` and the values of the sample at `time`."""
+    inside = sample.points.T == time
+    return sample.points.XY[inside].numpy(), sample.values[inside].numpy()

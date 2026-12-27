@@ -145,18 +145,6 @@ def _command(name, value):
     return f"\\newcommand{{\\goes{name}}}{{{value}}}\n"
 
 
-def draw_velocity(ax, velocity, time, extent, high, color):
-    """Draw a velocity in the satellite's projection at `time` as arrows, under the time.
-
-    A velocity on a grid gets arrows at some of its points, and any other at all of them.
-    """
-    plot._map(ax, velocity.points.proj, extent)
-    XY, UV = plot._frame(velocity, time)
-    rows = plot._arrow_rows(XY, velocity.points.grid, extent)
-    plot._draw_arrows(ax, XY[rows], UV[rows], extent, high, color)
-    ax.text(0, plot._TITLE_HEIGHT, velocity.points.time_label(time), transform=ax.transAxes)
-
-
 def figure_cases(summaries, fields, estimates):
     """Draw the figure of the cases: one row per case, the imagery, DMW and the estimate.
 
@@ -166,42 +154,40 @@ def figure_cases(summaries, fields, estimates):
     was fit, and the column of the estimate is then left out. The imagery is drawn at the
     first and last image, and the DMW vectors, each where it is, and the estimate at the
     middle image, the estimate in orange. The arrows are velocities in the satellite's
-    projection, which is that of the map, and every panel of arrows has the same scale.
-    Return the figure.
+    projection, which is that of the map, and a key above the first panel of DMW gives
+    their length. Return the figure.
     """
     labels = [summaries[position]["label"] for position in settings.FIGURE_CASES]
     fields = [fields[position] for position in settings.FIGURE_CASES]
     rows = len(fields)
     winds = [transport.goes.projected_velocity(dmw) for imagery, dmw in fields]
-    drawn = list(winds)
     columns = 3
     if estimates is not None:
         estimates = [estimates[position] for position in settings.FIGURE_CASES]
-        drawn = winds + estimates
         columns = 4
-    high = plot._high_speed(drawn, 95)
-    with matplotlib.rc_context(plot._STYLE):
+    with matplotlib.rc_context(plot.STYLE):
         fig, axes = plt.subplots(
             rows,
             columns,
-            figsize=(plot._PANEL_WIDTH * columns, plot._PANEL_HEIGHT * rows),
+            figsize=(plot.PANEL_WIDTH * columns, plot.PANEL_HEIGHT * rows),
             squeeze=False,
             layout="constrained",
             subplot_kw={"projection": fields[0][0].points.proj},
         )
         for row in range(rows):
             imagery = fields[row][0]
-            extent = plot._extent([imagery])
-            scale = plot._scales([imagery])[0]
+            extent = plot.map_extent(imagery)
+            scale = plot.color_scale(imagery)
             times = imagery.points.T.unique().tolist()
             middle = times[len(times) // 2]
-            for col, time in enumerate((times[0], times[-1])):
-                ax = axes[row, col]
-                plot._map(ax, imagery.points.proj, extent)
-                plot._draw_time([ax], [imagery], time, None, extent, [scale], high)
-            draw_velocity(axes[row, 2], winds[row], middle, extent, high, plot._ARROW_COLOR)
+            plot.draw_scalar(axes[row, 0], imagery, times[0], extent, scale)
+            plot.draw_scalar(axes[row, 1], imagery, times[-1], extent, scale)
+            dmw = winds[row]
+            arrows = plot.draw_velocity(axes[row, 2], dmw, middle, extent, plot.ARROW_COLOR)
+            if row == 0:
+                plot.draw_key(axes[row, 2], arrows, dmw.units)
             if estimates is not None:
-                draw_velocity(axes[row, 3], estimates[row], middle, extent, high, ESTIMATE_COLOR)
+                plot.draw_velocity(axes[row, 3], estimates[row], middle, extent, ESTIMATE_COLOR)
             colorbar = fig.colorbar(scale, ax=axes[row, :2], shrink=0.8, extend="both")
             colorbar.set_label(f"Brightness temperature ({imagery.units})")
             # The case's name, in bold, left of the row's y labels.
@@ -218,7 +204,7 @@ def figure_cases(summaries, fields, estimates):
         # The names of the columns of arrows, in bold above the first row. The gap, in
         # points, leaves room for the line with the time.
         for ax, name in zip(axes[0, 2:], ("DMW", "Estimate")):
-            ax.set_title(name, fontsize=plot._STYLE["font.size"], fontweight="semibold", pad=14)
+            ax.set_title(name, fontsize=plot.STYLE["font.size"], fontweight="semibold", pad=14)
         # Labels only on the outer edges.
         for ax in axes[:-1].ravel():
             ax.set_xlabel("")

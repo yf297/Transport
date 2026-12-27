@@ -8,8 +8,8 @@ import unittest
 import torch
 
 import transport
-from transport.drift import DriftGP, _covariance, _fisher_information, _velocity_variance
-from transport.gp import matern
+from transport.baselines.drift import DriftGP, _covariance, _fisher_information, _velocity_variance
+from transport.model.gp import matern
 
 
 def small_drift():

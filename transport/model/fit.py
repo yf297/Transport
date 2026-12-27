@@ -2,8 +2,8 @@
 
 import torch
 
+from ..units import HOUR, KM
 from .gp import exact
-from .units import HOUR, KM
 
 
 def fit_scalar(
