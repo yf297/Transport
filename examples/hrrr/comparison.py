@@ -1,44 +1,41 @@
-"""Compare the transport model with optical flow and the drift model on the HRRR cases.
+"""Draw the figure of the comparison of the methods on the HRRR cases, from the saved fits.
 
-    python examples/hrrr/compare.py               fit the two methods and compare
-    python examples/hrrr/compare.py --no-drift    leave out the drift model
+    python examples/hrrr/comparison.py            the transport model and optical flow
+    python examples/hrrr/comparison.py --drift    the same, with the drift model
 
-This is the second step, after `run.py`. It loads the cases again, reads the estimates of
-the transport model that `run.py` saved in results/hrrr, fits the other methods, and saves
-the comparison in comparison.json and its figure in comparison.pdf. `write.py` then writes
-the numbers and the figure of the comparison into the paper's HRRR section.
+Nothing is fit here. The fits are those `fit_transport.py`, `fit_optical_flow.py` and,
+with --drift, `fit_drift.py` saved in results/hrrr. The script stops if one is missing, or
+if one was not made with the settings in settings.py, so the fits compared are all of the
+same cases and the same seed. Without --drift a saved fit of the drift model is not read.
 
-The methods compared are the transport model, TV-L1 optical flow, and the drift model with
-each window of the settings, each window being a method of its own. TV-L1 is fit with each
-attachment of the settings and each drift model is smoothed with each bandwidth: these are
-the settings of a method, and the RMSE of every one is saved and drawn.
+The methods are compared on the common set of each case, the points where every method
+compared has an estimate. Without the drift model these are the points where optical flow
+has an estimate, every grid point of every image but the first. With it they are the
+centers of the largest window of the drift model, which every smaller window also has,
+at every image but the first and the last.
 
-settings.py must still hold the cases and the grid of the saved fit.
-
-With --no-drift the drift model is left out, so the comparison is between optical flow and
-the transport model, wherever optical flow has an estimate.
+TV-L1 has one RMSE for each attachment, and each window of the drift model, a method of
+its own, has one for each bandwidth. All are drawn. The figure (comparison.pdf) goes to
+paper/generated/hrrr. This needs no GPU.
 """
 
 import argparse
-import json
 
 import matplotlib
 import matplotlib.patheffects
 import matplotlib.pyplot as plt
-import torch
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 
-import run
 import settings
+import shared
 import transport
-import write
-from transport import KM, plot
+from transport import plot
 
-# The transport model is the orange of its arrows in Figure 1, and TV-L1 is blue. The
+# The transport model is the orange of the arrows of its estimate, and TV-L1 is blue. The
 # windows of the drift model share one hue, from this light green for the smallest window
 # to this dark green for the largest.
-TRANSPORT_COLOR = run.ESTIMATE_COLOR
+TRANSPORT_COLOR = shared.TRANSPORT_COLOR
 OPTICAL_FLOW_COLOR = "#257de0"
 DRIFT_LIGHT_COLOR = "#3fc4a8"
 DRIFT_DARK_COLOR = "#00735f"
@@ -48,107 +45,56 @@ REFERENCE_COLOR = "#8a8a8a"
 RMS_COLOR = "#2b2b2b"
 NUMBER_COLOR = "#404040"
 
-# ----------------------------------------------------------------------------- fits
+# ----------------------------------------------------------------------------- methods
 
 
-def fit_drift(data):
-    """Fit the drift model to one case with each window of the settings.
+def optical_flow_method(key, estimates, later, truth):
+    """Return TV-L1 in one case, with its RMSE on the common set for each attachment.
 
-    Each window is a method of its own. Its fit is smoothed with each bandwidth of the
-    settings, and each of those is compared with the HRRR wind at the centers of the
-    largest window, which every window has. Those centers become the common set of the
-    case. Return the methods, smallest window first.
+    `estimates (n_attachments, N, 2)` holds the saved estimate of each attachment at the
+    points `later`, and `truth` the HRRR wind on the common set.
     """
-    # The largest window comes first, since its centers are where the others are compared.
-    windows = sorted(settings.DRIFT["windows_km"], reverse=True)
+    attachments = sorted(settings.OPTICAL_FLOW["attachments"])
+    rmses = []
+    for position in range(len(attachments)):
+        attachment = attachments[position]
+        estimate = transport.VelocitySample(later, estimates[position], truth.units)
+        rmse = shared.rmse(estimate.at(truth.points), truth)
+        print(f"{key}: TV-L1 with attachment {attachment:g}, RMSE {rmse:.2f}", flush=True)
+        rmses.append(rmse)
+    return {"name": "TV-L1", "settings": attachments, "rmse": rmses}
+
+
+def drift_methods(key, windows, estimates, points, truth):
+    """Return the drift model in one case, each window a method, smallest window first.
+
+    `windows` holds what the saved fit found for each window, and `estimates` the rows of
+    its centers among `points`, those of the case, with its saved estimate for each
+    bandwidth. `truth` is the HRRR wind on the common set. A method has the RMSE on the
+    common set for each bandwidth.
+    """
     bandwidths = sorted(settings.DRIFT["bandwidths_km"])
     methods = []
-    for window in windows:
-        drift = transport.Drift(
-            data["scalar"],
-            window_length=window * KM,
-            stride=settings.DRIFT["stride_km"] * KM,
-            smoothness=settings.DRIFT["smoothness"],
-        )
-        drift.fit(
-            max_steps=settings.DRIFT["max_steps"],
-            chunk=settings.DRIFT["chunk"],
-            device=settings.DEVICE,
-        )
-        # The side of the window after rounding to grid steps, which the paper gives.
-        window_km = 2 * drift.half_width * drift.spacing / KM
-        if window == windows[0]:
-            data["common"] = drift.points
-            data["drift_info"] = {
-                "spacing_km": drift.spacing / KM,
-                "center_step": drift.center_step,
-            }
+    for window, estimate in zip(windows, estimates):
+        centers = points.replace(points.TXY[estimate["rows"]], tuple(window["grid"]))
         rmses = []
-        for bandwidth in bandwidths:
-            drift.smooth(bandwidth * KM)
-            estimate = drift.velocity.at(data["common"])
-            rmse = run.rmse(estimate, data["wind"])
+        for position in range(len(bandwidths)):
+            smoothed = transport.VelocitySample(centers, estimate["UV"][position], truth.units)
+            rmse = shared.rmse(smoothed.at(truth.points), truth)
             print(
-                f"{data['key']}: Drift-{window_km:g}km with bandwidth {bandwidth:g} km, "
-                f"RMSE {rmse:.2f}",
+                f"{key}: Drift-{window['window_km']:g}km with bandwidth "
+                f"{bandwidths[position]:g} km, RMSE {rmse:.2f}",
                 flush=True,
             )
             rmses.append(rmse)
         method = {
             "name": "Drift",
-            "window_km": window_km,
+            "window_km": window["window_km"],
             "settings": bandwidths,
             "rmse": rmses,
         }
         methods.append(method)
-    methods.reverse()
     return methods
-
-
-def fit_optical_flow(data):
-    """Fit TV-L1 to one case with each attachment of the settings, and return the method.
-
-    Each fit is compared with the HRRR wind on the common set of the case. Without the
-    drift model, which sets it, the common set is every point where optical flow has an
-    estimate.
-    """
-    attachments = sorted(settings.OPTICAL_FLOW["attachments"])
-    rmses = []
-    for attachment in attachments:
-        optical_flow = transport.OpticalFlow(data["scalar"], attachment=attachment)
-        optical_flow.fit()
-        if "common" not in data:
-            data["common"] = optical_flow.velocity.points
-        estimate = optical_flow.velocity.at(data["common"])
-        rmse = run.rmse(estimate, data["wind"])
-        print(f"{data['key']}: TV-L1 with attachment {attachment:g}, RMSE {rmse:.2f}", flush=True)
-        rmses.append(rmse)
-    return {"name": "TV-L1", "settings": attachments, "rmse": rmses}
-
-
-# ----------------------------------------------------------------------------- summary
-
-
-def summarize(data, methods):
-    """Return the numbers of the comparison of one case, all on its common set.
-
-    `methods` holds the other methods of the case, each with the RMSE of every one of its
-    settings. The transport model, which has one RMSE, is put first.
-    """
-    common = data["common"]
-    truth = data["wind"].at(common)
-    estimate = data["estimate"].at(common)
-    transport_model = {"name": "Transport", "settings": [], "rmse": [run.rmse(estimate, truth)]}
-    summary = {
-        "key": data["key"],
-        "common_grid": list(common.grid),
-        "n_common": len(truth.values),
-        "rms": truth.speed().rms(),
-        "methods": [transport_model] + methods,
-    }
-    if "drift_info" in data:
-        summary["drift_info"] = data["drift_info"]
-    return summary
 
 
 # ----------------------------------------------------------------------------- figure
@@ -331,58 +277,59 @@ def figure_comparison(labels, summaries, units):
 
 
 def compare(with_drift):
-    """Fit the other methods to every case, save the comparison and write it into the paper.
+    """Read the saved fits, compare them on the common set of each case and draw the figure.
 
-    The drift model is fit only if `with_drift`.
+    The drift model is compared only if `with_drift`.
     """
-    folder = write.RESULTS
-    with open(folder / "results.json") as file:
-        fit = json.load(file)
-    # The comparison must be made on the data that was fit.
-    for name, value in run.data_settings().items():
-        if fit["settings"][name] != value:
-            raise ValueError(f"{name} in settings.py is not that of the saved fit: run run.py.")
-    estimates = torch.load(folder / "estimates.pt")
+    transport_fit, transport_saved = shared.load_fit("transport", shared.transport_settings())
+    optical_flow_fit, optical_flow_saved = shared.load_fit(
+        "optical_flow",
+        shared.optical_flow_settings(),
+    )
+    if with_drift:
+        drift_fit, drift_saved = shared.load_fit("drift", shared.drift_settings())
 
     summaries = []
-    for case in settings.CASES:
-        scalar, wind = run.load_case(case)
-        key = run.case_key(case)
-        estimate = transport.VelocitySample(wind.points, estimates[key], wind.units)
-        data = {"key": key, "scalar": scalar, "wind": wind, "estimate": estimate}
-        # Neither method draws random numbers today. The seed is set all the same, so that
-        # a case's result can never depend on what ran before it.
-        torch.manual_seed(settings.SEED)
-        drift_models = []
+    for position in range(len(settings.CASES)):
+        case = settings.CASES[position]
+        key = shared.case_key(case)
+        scalar, wind = shared.load_case(case)
+        estimate = transport.VelocitySample(
+            wind.points,
+            transport_saved["estimates"][key],
+            wind.units,
+        )
+        # Optical flow has an estimate at every point of every image but the first.
+        n_times = wind.points.grid[0]
+        later = wind.points.frames(range(1, n_times))
+
+        common = later
         if with_drift:
-            print(f"{data['key']}: drift model", flush=True)
-            drift_models = fit_drift(data)
-        # Optical flow comes last, because it is compared on the common set, which the
-        # drift model sets.
-        optical_flow = fit_optical_flow(data)
-        summaries.append(summarize(data, [optical_flow] + drift_models))
+            # The largest window is the last one saved.
+            window = drift_fit["cases"][position]["windows"][-1]
+            rows = drift_saved[key][-1]["rows"]
+            common = wind.points.replace(wind.points.TXY[rows], tuple(window["grid"]))
+        truth = wind.at(common)
+        print(f"{key}: common set of {len(truth.values):,} points", flush=True)
 
-    # The time of the fit is saved with the comparison, so that `write.py` can tell which
-    # fit it was made from.
-    saved = {
-        "fit_time": fit["fit_time"],
-        "settings": {"OPTICAL_FLOW": settings.OPTICAL_FLOW},
-        "cases": summaries,
-    }
-    with open(folder / "comparison.json", "w") as file:
-        json.dump(saved, file, indent=2)
+        transport_rmse = shared.rmse(estimate.at(common), truth)
+        print(f"{key}: Transport, RMSE {transport_rmse:.2f}", flush=True)
+        methods = [{"name": "Transport", "settings": [], "rmse": [transport_rmse]}]
+        methods.append(optical_flow_method(key, optical_flow_saved[key], later, truth))
+        if with_drift:
+            windows = drift_fit["cases"][position]["windows"]
+            methods += drift_methods(key, windows, drift_saved[key], wind.points, truth)
+        summaries.append({"rms": truth.speed().rms(), "methods": methods})
 
-    # The cases have the letters of the fit.
-    write.label_cases(fit["cases"])
-    labels = [summary["label"] for summary in fit["cases"]]
-    fig = figure_comparison(labels, summaries, wind.units)
+    folder = shared.GENERATED
+    folder.mkdir(parents=True, exist_ok=True)
+    fig = figure_comparison(shared.case_labels(), summaries, wind.units)
     fig.savefig(folder / "comparison.pdf")
-    print(f"saved {folder}", flush=True)
-    write.write_paper()
+    print(f"wrote comparison.pdf in {folder}", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Compare the methods on the HRRR cases.")
-    parser.add_argument("--no-drift", action="store_true", help="leave out the drift model")
+    parser.add_argument("--drift", action="store_true", help="compare the drift model too")
     arguments = parser.parse_args()
-    compare(with_drift=not arguments.no_drift)
+    compare(with_drift=arguments.drift)

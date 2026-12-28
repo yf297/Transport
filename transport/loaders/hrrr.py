@@ -24,11 +24,12 @@ _SCALARS = {
 }
 
 
-def load(date, hours, level, center, side, factor=1, variable="dewpoint"):
+def load(date, analysis, hours, level, center, side, factor=1, variable="dewpoint"):
     """Load a scalar and the wind at `date` and at every hour after it for `hours` hours.
 
-    Every frame is a forecast of the run that starts an hour before `date`, so none is
-    that run's analysis. Both samples are on one grid, a square `side` km wide centered on
+    Every frame is a forecast of one run, the one whose analysis is at `analysis`, a time
+    at or before `date`. When the two are the same time, the first frame is the analysis
+    itself. Both samples are on one grid, a square `side` km wide centered on
     `center` (longitude, latitude), with every `factor`-th grid point along x and y.
     `level` is in millibars. `variable` is "dewpoint" or "water_vapor", the specific
     humidity in grams of water vapor per kilogram of air.
@@ -37,14 +38,18 @@ def load(date, hours, level, center, side, factor=1, variable="dewpoint"):
 
     # The pressure-level product holds both scalars and the wind at each level.
     search = f":(?:{file_name}|UGRD|VGRD):{level} mb:"
-    run = pd.Timestamp(date) - pd.Timedelta(hours=1)
+    run = pd.Timestamp(analysis)
+    # The hours from the analysis to the first frame.
+    lead = (pd.Timestamp(date) - run) // pd.Timedelta(hours=1)
+    if lead < 0:
+        raise ValueError(f"The analysis, {analysis}, must be at or before {date}.")
     parts = []
     for frame in range(hours + 1):
         forecast = herbie.Herbie(
             run,
             model="hrrr",
             product="prs",
-            fxx=frame + 1,
+            fxx=lead + frame,
             verbose=False,
         )
         path = forecast.download(search)

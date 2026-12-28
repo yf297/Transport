@@ -15,20 +15,23 @@ PANEL_WIDTH = 2.1
 PANEL_HEIGHT = 1.9
 # The font sizes in points. A figure is made inside `matplotlib.rc_context(STYLE)`.
 STYLE = {
+    # The dots per inch of an image inside a saved figure, such as a scalar in bands.
+    "figure.dpi": 300,
     "font.size": 7.5,
     "xtick.labelsize": 6.5,
     "ytick.labelsize": 6.5,
 }
-# Every panel draws over the same slate map.
+# Every panel draws over the same pale map. Its borders are slate, and thick enough to
+# show over a scalar.
 _MAP = {
-    "sea": "#3f5172",
-    "land": "#2f3b52",
-    "border": "#7486a8",
-    "coast_width": 0.55,
-    "state_width": 0.35,
+    "sea": "#d3dce6",
+    "land": "#eef1f4",
+    "border": "#33475b",
+    "coast_width": 0.6,
+    "state_width": 0.4,
 }
-# The arrows of a reference velocity are bright cyan.
-ARROW_COLOR = "#22d3ee"
+# The arrows of a reference velocity are crimson.
+ARROW_COLOR = "#8f0f45"
 # The width of an arrow's shaft, as a fraction of the panel's width.
 _ARROW_WIDTH = 0.0051
 # An arrow's length is proportional to its speed. In every panel, an arrow at this speed,
@@ -41,22 +44,28 @@ _N_ARROWS = 200
 # many arrows would have on an even lattice over the panel. At 0 the pick is plain random.
 # Much above 0.7 there is no room for all the arrows, and a panel draws fewer.
 _ARROW_SPACING = 0.7
-# Arrows over a scalar are bright yellow, which shows on the dark colors of the scalar's
-# scale. A dark outline, this many points wide, shows them on its light colors. They are
-# fewer and thicker, so that both they and the scalar stay in view.
-_OVER_COLOR = "#fde047"
-_OVER_OUTLINE_COLOR = "#030712"
-_OVER_OUTLINE_WIDTH = 0.7
+# The arrows of a reference velocity over a scalar are the same crimson, which shows on
+# every color of the scalar's scale and is far from the slate of the borders. A white
+# outline, this many points wide, sets the arrows off where they cross a border and over
+# the dark end of the scale. Arrows over a scalar are thicker, so that both they and the
+# scalar stay in view.
+OVER_COLOR = ARROW_COLOR
+_OVER_OUTLINE_COLOR = "#ffffff"
+_OVER_OUTLINE_WIDTH = 0.4
 _OVER_WIDTH = 0.0062
-_N_ARROWS_OVER = 130
+_N_ARROWS_OVER = 200
 # A title starts this far above its panel, as a fraction of the panel's height.
 _TITLE_HEIGHT = 1.03
-# Scalar panels draw an image in blues, from nearly black to a light blue. The scale is
-# dark, so that bright arrows show over all of it.
+# Scalar panels draw an image from pale lemon, through green, to a deep blue. The scale
+# covers a wide range of lightness, in even steps, so that fine detail shows. Its dark end
+# is still lighter than the arrows.
 _SCALAR_CMAP = matplotlib.colors.LinearSegmentedColormap.from_list(
     "scalar",
-    ["#030712", "#0f2a5c", "#1d4ed8", "#7fb0f5"],
+    ["#ffffe3", "#cdebc4", "#84cfbd", "#4aa6c6", "#2b7bb0"],
 )
+# A scalar in bands has about this many, between round values. With many bands, a rough
+# scalar has ragged edges and a smooth one clean curves, and small features keep a band.
+_N_BANDS = 20
 # Wider regions drop their state lines, which would crowd the arrows.
 _STATES_MAX_SIDE = 2500 * KM
 
@@ -77,6 +86,19 @@ def color_scale(scalar):
     return matplotlib.cm.ScalarMappable(norm=norm, cmap=_SCALAR_CMAP)
 
 
+def band_scale(scalar):
+    """Return the color scale of a scalar in bands, each of one color.
+
+    There are about `_N_BANDS` bands, between round values, over all but the most extreme
+    1% of the scalar's values. The values beyond them have the colors of the two ends.
+    """
+    values = scalar.values.numpy()
+    low, high = np.percentile(values[np.isfinite(values)], (0.5, 99.5))
+    levels = MaxNLocator(nbins=_N_BANDS).tick_values(low, high)
+    norm = matplotlib.colors.BoundaryNorm(levels, _SCALAR_CMAP.N, extend="both")
+    return matplotlib.cm.ScalarMappable(norm=norm, cmap=_SCALAR_CMAP)
+
+
 def draw_scalar(ax, scalar, time, extent, scale):
     """Draw a gridded scalar at `time` as an image on a map, under the time, and return it.
 
@@ -84,14 +106,7 @@ def draw_scalar(ax, scalar, time, extent, scale):
     scale, as `color_scale` returns it.
     """
     _panel(ax, scalar.points, time, extent)
-    grid = scalar.points.grid
-    XY, values = _frame(scalar, time)
-    n_y = grid[1]
-    n_x = grid[2]
-    # A frame is n_y rows of n_x points, with x varying fastest.
-    x = XY[:n_x, 0]
-    y = XY[::n_x, 1]
-    image = values.reshape(n_y, n_x)
+    x, y, image = _image(scalar, time)
     # Called on the plain Matplotlib axes, so that Cartopy does not transform the image.
     return matplotlib.axes.Axes.pcolormesh(
         ax,
@@ -103,6 +118,32 @@ def draw_scalar(ax, scalar, time, extent, scale):
         cmap=scale.cmap,
         norm=scale.norm,
         rasterized=True,
+        zorder=1,
+    )
+
+
+def draw_scalar_bands(ax, scalar, time, extent, scale):
+    """Draw a gridded scalar at `time` in bands on a map, under the time, and return them.
+
+    A band is one flat color, so the scalar reads as a map of levels and not as a
+    photograph. `extent` is the region of the map, as `map_extent` returns it, and `scale`
+    the color scale, as `band_scale` returns it.
+    """
+    _panel(ax, scalar.points, time, extent)
+    # A saved figure keeps everything under the borders as one image. The outlines of the
+    # bands of a fine grid would make a very large file.
+    ax.set_rasterization_zorder(1.25)
+    x, y, image = _image(scalar, time)
+    # Called on the plain Matplotlib axes, so that Cartopy does not transform the bands.
+    return matplotlib.axes.Axes.contourf(
+        ax,
+        x,
+        y,
+        image,
+        levels=scale.norm.boundaries,
+        cmap=scale.cmap,
+        norm=scale.norm,
+        extend="both",
         zorder=1,
     )
 
@@ -119,15 +160,15 @@ def draw_velocity(ax, velocity, time, extent, color):
     return _arrows(ax, velocity, time, _N_ARROWS, color, _ARROW_WIDTH)
 
 
-def draw_velocity_over(ax, velocity, time):
+def draw_velocity_over(ax, velocity, time, color):
     """Draw a velocity at `time` as arrows over the scalar of a panel, and return them.
 
     The panel must already hold a scalar, drawn by `draw_scalar` at the same time. The
-    arrows are bright yellow with a dark outline, at `_N_ARROWS_OVER` of the points, picked
-    at random but spread out, and a speed has the length it has in every other panel.
+    arrows have a white outline and are at `_N_ARROWS_OVER` of the points, picked at random
+    but spread out. A speed has the length it has in every other panel.
     """
-    arrows = _arrows(ax, velocity, time, _N_ARROWS_OVER, _OVER_COLOR, _OVER_WIDTH)
-    # The outline is a stroke around each arrow, drawn under its yellow.
+    arrows = _arrows(ax, velocity, time, _N_ARROWS_OVER, color, _OVER_WIDTH)
+    # The outline is a stroke around each arrow, drawn under its color.
     outline = matplotlib.patheffects.withStroke(
         linewidth=_OVER_OUTLINE_WIDTH,
         foreground=_OVER_OUTLINE_COLOR,
@@ -258,6 +299,19 @@ def _map(ax, proj, extent):
         axis.set_visible(True)
         axis.set_ticks(start + offsets)
         axis.set_ticklabels([f"{offset / KM:g}" for offset in offsets])
+
+
+def _image(scalar, time):
+    """Return x `(n_x,)`, y `(n_y,)` and the values `(n_y, n_x)` of a gridded scalar at `time`."""
+    grid = scalar.points.grid
+    XY, values = _frame(scalar, time)
+    n_y = grid[1]
+    n_x = grid[2]
+    # A frame is n_y rows of n_x points, with x varying fastest.
+    x = XY[:n_x, 0]
+    y = XY[::n_x, 1]
+    image = values.reshape(n_y, n_x)
+    return x, y, image
 
 
 def _frame(sample, time):

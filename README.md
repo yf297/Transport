@@ -15,33 +15,36 @@ the **velocity** of that flow. The HRRR wind is used only to check the estimate.
 | --- | --- |
 | `transport` | The package, with the subfolders `loaders`, `model` and `baselines`. |
 | `tests` | Its tests. |
-| `examples/hrrr` | The HRRR example of the paper: `settings.py`, `run.py`, `compare.py` and `write.py`. |
-| `examples/goes` | The GOES example: `settings.py` and `run.py`, which fits the cases and draws them for the paper. |
+| `examples/hrrr` | The HRRR example of the paper: `settings.py`, three scripts that fit, three that write tables and figures, and `shared.py`. |
 | `results` | What the examples save. Not in git. |
 | `paper` | The paper, a clone of its Overleaf project with its own git history. Not in this repository's git. |
 
 ## The HRRR example and the paper
 
 ```
-python examples/hrrr/run.py                  # fit the transport model and write the fits into the paper
-python examples/hrrr/run.py --look           # no fit: only the figure and the table of the cases
-python examples/hrrr/compare.py              # fit the other methods and write the comparison
-python examples/hrrr/compare.py --no-drift   # the same, without the drift model
-python examples/hrrr/write.py                # write the paper again from the saved results
+python examples/hrrr/fit_transport.py       # fit the transport model and save the fit
+python examples/hrrr/fit_optical_flow.py    # fit optical flow and save the fit
+python examples/hrrr/fit_drift.py           # fit the drift model and save the fit
+python examples/hrrr/cases.py               # the figure and the table of the cases, with no fit
+python examples/hrrr/transport_results.py   # the table of the fits and the figure of the estimate
+python examples/hrrr/comparison.py          # the figure of the comparison with optical flow
+python examples/hrrr/comparison.py --drift  # the same, with the drift model
 ```
 
 `settings.py` holds the cases and every setting, and is the only file to edit between
-runs. There are two steps. `run.py` fits the transport model to each case and saves the
-results and the estimated winds in `results/hrrr`. `compare.py` then reads those
-estimates, fits optical flow and the drift model, and saves the comparison. It must run
-with the cases and the grid of the saved fit, and with `--no-drift` it leaves out the
-drift model. After each step, `write.py` writes what changes with it into
-`paper/generated/hrrr`: a LaTeX command for each number (`numbers.tex` for the fit and
-`comparison_numbers.tex` for the comparison), the tables of results and the figures. After
-a new fit, the comparison in the paper stays as it was until `compare.py` has run.
+runs. The three fit scripts each fit one method to every case and save the fit in
+`results/hrrr`, with the settings it was made with. They write nothing into the paper.
+Only the transport model and the drift model need a GPU.
 
-The prose of the section is written by hand in `paper/sections/hrrr.tex` and uses those
-commands, so it follows the latest run. To see the PDF, commit and push `paper` to Overleaf.
+The other three scripts fit nothing and write into `paper/generated/hrrr`. `cases.py`
+needs only the settings. `transport_results.py` and `comparison.py` read the saved fits,
+and stop when one is missing or was made with other settings than those in `settings.py`,
+so every table and figure is of the same cases, seed and settings. `comparison.py`
+compares the methods on the points where all of them have an estimate, and reads the
+drift model only with `--drift`. `shared.py` holds what the scripts share.
+
+The prose of the section is written by hand in `paper/sections/hrrr.tex`. To see the PDF,
+commit and push `paper` to Overleaf.
 
 Inside `paper`, `main.tex` is the document, `sections` holds the files written by hand,
 `generated` the files written by the scripts, and `style` the journal's class files.
@@ -59,7 +62,7 @@ The package is in `transport`.
 | `model/fit.py` | `fit_scalar`, which fits the GP and its flow to a scalar. |
 | `baselines/drift.py`, `baselines/optical_flow.py` | The baselines: one constant velocity per small window, and TV-L1 optical flow. |
 | `loaders/hrrr.py`, `loaders/goes.py` | Loaders that download data and return samples. |
-| `plot.py` | `draw_scalar` and `draw_velocity`, which draw one panel of a figure at one time, `draw_velocity_over`, which draws arrows over a scalar, and the key of the arrows. |
+| `plot.py` | `draw_scalar`, `draw_scalar_bands` and `draw_velocity`, which draw one panel of a figure at one time, `draw_velocity_over`, which draws arrows over a scalar, and the key of the arrows. |
 | `units.py` | `KM`, `HOUR` and unit labels. |
 
 ## Units
