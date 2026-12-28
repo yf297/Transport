@@ -17,12 +17,13 @@ what changes with a run, into paper/generated/hrrr. From the fit of `run.py`:
 and from the comparison of `compare.py`:
 
     comparison_numbers.tex   the commands of the comparison, such as \hrrrBestAmong
-    compare_table.tex        the table of the comparison
+    comparison.pdf           the figure of the comparison
 
 The comparison is written only if it was made from the saved fit. After a new fit, its
 files in the paper stay as they were until `compare.py` has run.
 
-The table of the fits is also printed as plain text, to read in the terminal.
+The table of the fits is also printed as plain text, to read in the terminal, and
+`run.py --look` prints the table of the cases the same way.
 """
 
 import json
@@ -41,7 +42,6 @@ SCALAR_FULL_NAMES = {
     "water_vapor": "water vapor (specific humidity)",
     "dewpoint": "dew point temperature",
 }
-METHODS = (("of", "TV-L1"), ("drift", "Drift"), ("tr", "Transport"))
 NUMBER_WORDS = [
     "zero",
     "one",
@@ -208,7 +208,7 @@ def numbers(summaries, settings):
     text += _command("Side", span([s["side_km"] for s in summaries], 0))
     # The center of the first case, which the prose gives when the cases share a region.
     text += _command("Center", degrees(first["center"]))
-    text += _command("Level", settings["LEVEL"])
+    text += _command("Level", span([s["level"] for s in summaries], 0))
     text += _command("Scalar", SCALAR_NAMES[settings["VARIABLE"]])
     text += _command("ScalarFull", SCALAR_FULL_NAMES[settings["VARIABLE"]])
     text += _command("ScalarUnits", first["scalar_units"])
@@ -258,11 +258,25 @@ def numbers(summaries, settings):
     return text
 
 
+def lowest_rmse(summary, name):
+    """Return the lowest RMSE in one case of the methods called `name`, over their settings.
+
+    The windows of the drift model are all called "Drift", so theirs is the lowest of any
+    window and any bandwidth.
+    """
+    lowest = math.inf
+    for method in summary["methods"]:
+        if method["name"] == name:
+            lowest = min(lowest, min(method["rmse"]))
+    return lowest
+
+
 def comparison_numbers(summaries, settings):
     """Return the text of comparison_numbers.tex: a command for each number of the comparison.
 
-    `summaries` holds the fit and the comparison of every case, and `settings` those of
-    the comparison.
+    `summaries` holds the comparison of every case, and `settings` those of the
+    comparison. The RMSE given for TV-L1 and for the drift model is the lowest over their
+    settings in each case, which favors them.
     """
     n = len(summaries)
     first = summaries[0]
@@ -275,15 +289,20 @@ def comparison_numbers(summaries, settings):
     text += _command("CommonGridX", common_grid[2])
     text += _command("CommonGridY", common_grid[1])
     text += _command("CommonPoints", f"{first['n_common']:,}")
+    # The cases in which the transport model is below every setting of every other method.
     best = 0
     for s in summaries:
-        if min(s["common_rmse"], key=s["common_rmse"].get) == "tr":
+        others = min(lowest_rmse(s, "TV-L1"), lowest_rmse(s, "Drift"))
+        if lowest_rmse(s, "Transport") < others:
             best += 1
     text += _command("BestAmong", among(best, n))
-    text += _command("CommonTransport", span([s["common_rmse"]["tr"] for s in summaries], 2))
+    text += _command(
+        "CommonTransport",
+        span([lowest_rmse(s, "Transport") for s in summaries], 2),
+    )
     text += _command(
         "CommonOpticalFlow",
-        span([s["common_rmse"]["of"] for s in summaries], 2),
+        span([lowest_rmse(s, "TV-L1") for s in summaries], 2),
     )
     attachments = [f"{value:g}" for value in settings["OPTICAL_FLOW"]["attachments"]]
     text += _command("Attachments", ", ".join(attachments))
@@ -295,14 +314,17 @@ def comparison_numbers(summaries, settings):
         return text
     drift = first["drift_info"]
     stride = drift["center_step"] * drift["spacing_km"]
-    # The windows and the bandwidths that were tried, in km.
-    windows = [f"{value:g}" for value in drift["windows_km"]]
-    bandwidths = [f"{value:g}" for value in drift["bandwidths_km"]]
+    # The windows, each a method of its own, and the bandwidths each was smoothed with.
+    windows = []
+    for method in first["methods"]:
+        if method["name"] == "Drift":
+            windows.append(f"{method['window_km']:g}")
+            bandwidths = [f"{value:g}" for value in method["settings"]]
     text += _command("Windows", ", ".join(windows))
     text += _command("Bandwidths", ", ".join(bandwidths))
     text += _command("Stride", f"{stride:g}")
     text += _command("StridePoints", word(drift["center_step"]))
-    text += _command("CommonDrift", span([s["common_rmse"]["drift"] for s in summaries], 2))
+    text += _command("CommonDrift", span([lowest_rmse(s, "Drift") for s in summaries], 2))
     return text
 
 
@@ -324,8 +346,8 @@ def _tabular(align, head, rows):
 
 def cases_table(summaries):
     """Return the table of the cases: the letter of each, where and when, and its RMS wind."""
-    head = ["Case", "Center", "Date", "Time (UTC)", "RMS"]
-    align = "llllr"
+    head = ["Case", "Center", "Date", "Time (UTC)", "Level (mb)", "RMS"]
+    align = "llllrr"
     rows = []
     for s in summaries:
         cells = [
@@ -333,6 +355,7 @@ def cases_table(summaries):
             degrees(s["center"]),
             s["date"],
             f"{s['first_time']}--{s['last_time']}",
+            f"{s['level']}",
             f"{s['rms']:.1f}",
         ]
         rows.append(" & ".join(cells) + " \\\\")
@@ -400,14 +423,12 @@ def fit_table(summaries):
 def print_fit_table(summaries):
     """Print the table of the fits as plain text, to read in the terminal.
 
-    It has the numbers of `fit_table`, with the date of each case beside its letter and
-    the two fits of a case named full and pure. A
+    It has the numbers of `fit_table`, with the two fits of a case named full and pure. A
     star marks the lower RMSE of a case, where the paper's table has it in bold. Without
     the pure transport model, a case has only its full row.
     """
     head = [
         "case",
-        "date",
         "fit",
         "variance",
         "l0 (h)",
@@ -427,7 +448,6 @@ def print_fit_table(summaries):
                 pure_star = ""
         cells = [
             s["label"],
-            s["date"],
             "full",
             significant(s["variance"], 3),
             f"{s['time_lengthscale_hours']:.1f}",
@@ -440,7 +460,6 @@ def print_fit_table(summaries):
             continue
         cells = [
             "",
-            "",
             "pure",
             significant(pure["variance"], 3),
             "inf",
@@ -449,10 +468,35 @@ def print_fit_table(summaries):
             f"{pure['rmse']:.2f}{pure_star}",
         ]
         rows.append(cells)
+    _print_rows(rows)
 
-    # Every column is as wide as its longest cell.
+
+def print_cases_table(summaries):
+    """Print the table of the cases as plain text, to read in the terminal.
+
+    It has the numbers of `cases_table`, with the place of each case beside its letter.
+    """
+    head = ["case", "place", "center", "date", "time (UTC)", "level", "RMS"]
+    rows = [head]
+    for s in summaries:
+        center = s["center"]
+        cells = [
+            s["label"],
+            str(s["place"]),
+            f"({center[0]:g}, {center[1]:g})",
+            s["date"],
+            f"{s['first_time']}-{s['last_time']}",
+            f"{s['level']}",
+            f"{s['rms']:.2f}",
+        ]
+        rows.append(cells)
+    _print_rows(rows)
+
+
+def _print_rows(rows):
+    """Print rows of cells as a table, every column as wide as its longest cell."""
     widths = []
-    for column in range(len(head)):
+    for column in range(len(rows[0])):
         widths.append(max(len(row[column]) for row in rows))
     for row in rows:
         cells = []
@@ -461,66 +505,7 @@ def print_fit_table(summaries):
         print("  ".join(cells).rstrip(), flush=True)
 
 
-def _methods(summaries):
-    """Return the (key, label) of the methods that were run, in the order of METHODS."""
-    methods = []
-    for method in METHODS:
-        if method[0] in summaries[0]["common_rmse"]:
-            methods.append(method)
-    return methods
-
-
-def compare_table(summaries):
-    """Return the table of RMS wind and RMSE on the common set, the lowest RMSE in bold.
-
-    Beside the RMSE of TV-L1 and of the drift model, a narrow column in smaller type holds
-    in parentheses what was kept for each case: the attachment of TV-L1, and the window
-    and the bandwidth of the drift model in km.
-    """
-    methods = _methods(summaries)
-    # A column of settings: close to the RMSE on its left, and in smaller type.
-    setting = "@{\\hspace{0.4em}}>{\\scriptsize}l"
-    head = ["Case", "RMS"]
-    align = "lc"
-    for key, label in methods:
-        head.append(label)
-        align += "c"
-        if key == "of":
-            head.append("($\\lambda$)")
-            align += setting
-        if key == "drift":
-            head.append("($w$, $b$)")
-            align += setting
-
-    rows = []
-    for s in summaries:
-        best = min(s["common_rmse"], key=s["common_rmse"].get)
-        cells = [s["label"], f"{s['rms_common']:.2f}"]
-        for key, _ in methods:
-            value = f"{s['common_rmse'][key]:.2f}"
-            if key == best:
-                value = _bold(value)
-            cells.append(value)
-            if key == "of":
-                cells.append(f"({s['attachment']:g})")
-            if key == "drift":
-                drift = s["drift_info"]
-                cells.append(f"({drift['window_km']:g}, {drift['bandwidth_km']:g})")
-        rows.append(" & ".join(cells) + " \\\\")
-    return _tabular(align, head, "\n".join(rows))
-
-
 # ----------------------------------------------------------------------------- write
-
-
-def merged(fits, comparisons):
-    """Return the summary of every case with the numbers of its comparison added."""
-    summaries = []
-    for fit, comparison in zip(fits, comparisons):
-        summary = dict(fit)
-        summary.update(comparison)
-        summaries.append(summary)
-    return summaries
 
 
 def write_paper():
@@ -552,11 +537,9 @@ def write_paper():
     if made_from != fit["fit_time"]:
         print("The comparison in the paper is not of this fit: run compare.py to update it.")
         return
-    summaries = merged(fit["cases"], comparison["cases"])
-    label_cases(summaries)
-    text = comparison_numbers(summaries, comparison["settings"])
+    text = comparison_numbers(comparison["cases"], comparison["settings"])
     (GENERATED / "comparison_numbers.tex").write_text(text)
-    (GENERATED / "compare_table.tex").write_text(compare_table(summaries))
+    shutil.copyfile(folder / "comparison.pdf", GENERATED / "comparison.pdf")
     print(f"wrote the comparison in {GENERATED} from {folder}")
 
 

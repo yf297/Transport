@@ -59,7 +59,7 @@ The package is in `transport`.
 | `model/fit.py` | `fit_scalar`, which fits the GP and its flow to a scalar. |
 | `baselines/drift.py`, `baselines/optical_flow.py` | The baselines: one constant velocity per small window, and TV-L1 optical flow. |
 | `loaders/hrrr.py`, `loaders/goes.py` | Loaders that download data and return samples. |
-| `plot.py` | `draw_scalar` and `draw_velocity`, which draw one panel of a figure at one time, and the key of the arrows. |
+| `plot.py` | `draw_scalar` and `draw_velocity`, which draw one panel of a figure at one time, `draw_velocity_over`, which draws arrows over a scalar, and the key of the arrows. |
 | `units.py` | `KM`, `HOUR` and unit labels. |
 
 ## Units

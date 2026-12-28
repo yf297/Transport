@@ -4,6 +4,7 @@ import cartopy.feature
 import matplotlib.axes
 import matplotlib.cm
 import matplotlib.colors
+import matplotlib.patheffects
 import numpy as np
 from matplotlib.ticker import MaxNLocator
 
@@ -35,11 +36,27 @@ _ARROW_WIDTH = 0.0051
 _ARROW_SPEED = 20.0
 _ARROW_LENGTH = 0.12
 # A velocity panel draws arrows at this many of its points, picked at random.
-_N_ARROWS = 150
+_N_ARROWS = 200
+# The arrows are spread out: no two are closer than this fraction of the spacing that as
+# many arrows would have on an even lattice over the panel. At 0 the pick is plain random.
+# Much above 0.7 there is no room for all the arrows, and a panel draws fewer.
+_ARROW_SPACING = 0.7
+# Arrows over a scalar are bright yellow, which shows on the dark colors of the scalar's
+# scale. A dark outline, this many points wide, shows them on its light colors. They are
+# fewer and thicker, so that both they and the scalar stay in view.
+_OVER_COLOR = "#fde047"
+_OVER_OUTLINE_COLOR = "#030712"
+_OVER_OUTLINE_WIDTH = 0.7
+_OVER_WIDTH = 0.0062
+_N_ARROWS_OVER = 130
 # A title starts this far above its panel, as a fraction of the panel's height.
 _TITLE_HEIGHT = 1.03
-# Scalar panels draw an image, from black through purple and orange to a pale yellow.
-_SCALAR_CMAP = "magma"
+# Scalar panels draw an image in blues, from nearly black to a light blue. The scale is
+# dark, so that bright arrows show over all of it.
+_SCALAR_CMAP = matplotlib.colors.LinearSegmentedColormap.from_list(
+    "scalar",
+    ["#030712", "#0f2a5c", "#1d4ed8", "#7fb0f5"],
+)
 # Wider regions drop their state lines, which would crowd the arrows.
 _STATES_MAX_SIDE = 2500 * KM
 
@@ -93,15 +110,39 @@ def draw_scalar(ax, scalar, time, extent, scale):
 def draw_velocity(ax, velocity, time, extent, color):
     """Draw a velocity at `time` as arrows on a map, under the time, and return them.
 
-    The arrows are at `_N_ARROWS` of the points, picked at random. The pick depends only
-    on the number of points, so two velocities at the same points get their arrows at the
-    same places. An arrow's length is proportional to its speed, and a speed has the same
+    The arrows are at `_N_ARROWS` of the points, picked at random but spread out. The pick
+    depends only on the points, so two velocities at the same points get their arrows at
+    the same places. An arrow's length is proportional to its speed, and a speed has the same
     length in every panel. `extent` is the region of the map, as `map_extent` returns it.
     """
     _panel(ax, velocity.points, time, extent)
+    return _arrows(ax, velocity, time, _N_ARROWS, color, _ARROW_WIDTH)
+
+
+def draw_velocity_over(ax, velocity, time):
+    """Draw a velocity at `time` as arrows over the scalar of a panel, and return them.
+
+    The panel must already hold a scalar, drawn by `draw_scalar` at the same time. The
+    arrows are bright yellow with a dark outline, at `_N_ARROWS_OVER` of the points, picked
+    at random but spread out, and a speed has the length it has in every other panel.
+    """
+    arrows = _arrows(ax, velocity, time, _N_ARROWS_OVER, _OVER_COLOR, _OVER_WIDTH)
+    # The outline is a stroke around each arrow, drawn under its yellow.
+    outline = matplotlib.patheffects.withStroke(
+        linewidth=_OVER_OUTLINE_WIDTH,
+        foreground=_OVER_OUTLINE_COLOR,
+    )
+    arrows.set_path_effects([outline])
+    return arrows
+
+
+def _arrows(ax, velocity, time, count, color, width):
+    """Draw arrows of a velocity at `time`, at `count` of its points, and return them.
+
+    `width` is the width of a shaft, as a fraction of the panel's width.
+    """
     XY, UV = _frame(velocity, time)
-    generator = np.random.default_rng(0)
-    rows = generator.permutation(len(XY))[:_N_ARROWS]
+    rows = _spread(ax, XY, count)
     # Called on the plain Matplotlib axes, so that Cartopy does not transform the arrows.
     # Matplotlib leaves out the arrows that are not finite.
     return matplotlib.axes.Axes.quiver(
@@ -117,13 +158,38 @@ def draw_velocity(ax, velocity, time, extent, color):
         pivot="mid",
         # Matplotlib would otherwise replace the shortest arrows with dots.
         minlength=0,
-        width=_ARROW_WIDTH,
+        width=width,
         # Head sizes are in shaft widths.
-        headwidth=5,
-        headlength=6,
-        headaxislength=5,
+        headwidth=3.6,
+        headlength=4.2,
+        headaxislength=3.8,
+        # An arrow shorter than this many heads shrinks as a whole, so that it keeps a
+        # shaft as long as its head and a slow wind is not drawn as a head alone.
+        minshaft=2.2,
         zorder=3,
     )
+
+
+def _spread(ax, XY, count):
+    """Return the rows of up to `count` of the points `XY`, picked at random but spread out.
+
+    The points are taken in a random order, and a point is kept when it is no closer than
+    a least distance to every point kept before it. The least distance is `_ARROW_SPACING`
+    of the spacing that `count` points would have on an even lattice over the panel.
+    """
+    left, right = ax.get_xlim()
+    bottom, top = ax.get_ylim()
+    area = (right - left) * (top - bottom)
+    least = _ARROW_SPACING * np.sqrt(area / count)
+    generator = np.random.default_rng(0)
+    kept = []
+    for row in generator.permutation(len(XY)):
+        distances = np.linalg.norm(XY[kept] - XY[row], axis=1)
+        if np.all(distances >= least):
+            kept.append(row)
+        if len(kept) == count:
+            break
+    return kept
 
 
 def draw_key(ax, arrows, units):

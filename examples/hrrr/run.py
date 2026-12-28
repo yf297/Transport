@@ -12,8 +12,9 @@ reads the estimates saved here. After a new fit the paper keeps its last compari
 `compare.py` has run.
 
 With --look nothing is fit, which takes seconds. It prints the RMS and the maximum of each
-case's wind, and writes only the figure of the cases, without its column of the estimate,
-and the table of the cases into the paper, so that a day can be judged before it is fit.
+case's wind, and writes only the figure of the cases and the table of the cases into the
+paper, so that a day can be judged before it is fit.
+It ends by printing the table of the cases, with the RMS of each.
 The rest of the section keeps the last fit until the next run.
 """
 
@@ -32,9 +33,8 @@ import transport
 import write
 from transport import HOUR, KM, plot
 
-# The estimate is drawn as bright orange arrows, and the HRRR wind as the cyan ones of the
-# package. The line of the RMSE is a dark purple, and that of the pure transport model a
-# light purple.
+# The transport model is this bright orange in the figure of the comparison. The line of
+# the RMSE is a dark purple, and that of the pure transport model a light purple.
 ESTIMATE_COLOR = "#fb923c"
 ERROR_LINE_COLOR = "#3d1785"
 PURE_LINE_COLOR = "#a78bfa"
@@ -42,8 +42,8 @@ RMS_LINE_COLOR = "#8a8a8a"
 
 
 def case_key(case):
-    """Return a case's name in messages, as in michigan_2024-05-20_12utc."""
-    key = f"{case['date']}_{case['hour']:02d}utc"
+    """Return a case's name in messages, as in michigan_2024-05-20_12utc_500mb."""
+    key = f"{case['date']}_{case['hour']:02d}utc_{case['level']}mb"
     if case.get("place"):
         place = case["place"].lower().replace(" ", "_")
         key = f"{place}_{key}"
@@ -91,7 +91,7 @@ def load_case(case):
     scalar, wind = transport.hrrr.load(
         date=f"{case['date']} {case['hour']:02d}:00",
         hours=settings.HOURS,
-        level=settings.LEVEL,
+        level=case["level"],
         center=case["center"],
         side=side,
         factor=settings.FACTOR,
@@ -127,6 +127,7 @@ def describe(case, scalar, wind):
         "place": case.get("place"),
         "center": list(case["center"]),
         "side_km": case.get("side", settings.SIDE),
+        "level": case["level"],
         "first_time": points.time_label(times[0]).replace(" UTC", ""),
         "last_time": points.time_label(times[-1]).replace(" UTC", ""),
         "n_times": len(times),
@@ -147,20 +148,16 @@ def shown(items):
     return [items[position] for position in settings.FIGURE_CASES]
 
 
-def figure_cases(labels, scalars, winds, estimates):
-    """Draw Figure 1: one row per case, the scalar at two images, the wind and its estimate.
+def figure_cases(labels, scalars, winds):
+    """Draw Figure 1: one row per case, the scalar at three images with the wind over it.
 
-    `labels`, `scalars`, `winds` and `estimates` hold the name, the scalar, the HRRR wind
-    and the estimate of each case drawn. `estimates` is None when nothing was fit, and the
-    column of the estimate is then left out. The scalar is drawn at the first and last
-    image, and the HRRR wind and the estimate at the middle image, the estimate in orange.
-    The two have their arrows at the same places, and a key above the first HRRR wind
-    gives the length of the arrows. Return the figure.
+    `labels`, `scalars` and `winds` hold the name, the scalar and the HRRR wind of each
+    case drawn. The three images are the first, the middle and the last, and the arrows
+    of the wind are at the same places in each. A key above the last panel of the first
+    row gives the length of the arrows. Return the figure.
     """
     rows = len(scalars)
     columns = 3
-    if estimates is not None:
-        columns = 4
     with matplotlib.rc_context(plot.STYLE):
         fig, axes = plt.subplots(
             rows,
@@ -176,15 +173,14 @@ def figure_cases(labels, scalars, winds, estimates):
             extent = plot.map_extent(scalar)
             scale = plot.color_scale(scalar)
             times = scalar.points.T.unique().tolist()
-            middle = times[len(times) // 2]
-            plot.draw_scalar(axes[row, 0], scalar, times[0], extent, scale)
-            plot.draw_scalar(axes[row, 1], scalar, times[-1], extent, scale)
-            arrows = plot.draw_velocity(axes[row, 2], wind, middle, extent, plot.ARROW_COLOR)
+            shown_times = [times[0], times[len(times) // 2], times[-1]]
+            for col in range(columns):
+                time = shown_times[col]
+                plot.draw_scalar(axes[row, col], scalar, time, extent, scale)
+                arrows = plot.draw_velocity_over(axes[row, col], wind, time)
             if row == 0:
-                plot.draw_key(axes[row, 2], arrows, wind.units)
-            if estimates is not None:
-                plot.draw_velocity(axes[row, 3], estimates[row], middle, extent, ESTIMATE_COLOR)
-            colorbar = fig.colorbar(scale, ax=axes[row, :2], shrink=0.8, extend="both")
+                plot.draw_key(axes[row, columns - 1], arrows, wind.units)
+            colorbar = fig.colorbar(scale, ax=axes[row, :], shrink=0.8, extend="both")
             name = write.SCALAR_NAMES[settings.VARIABLE].capitalize()
             colorbar.set_label(f"{name} ({scalar.units})")
             # The case's name, in bold, left of the row's y labels.
@@ -198,10 +194,6 @@ def figure_cases(labels, scalars, winds, estimates):
                 va="center",
                 fontweight="semibold",
             )
-        # The names of the columns of arrows, in bold above the first row. The gap, in
-        # points, leaves room for the line with the time.
-        for ax, name in zip(axes[0, 2:], ("HRRR wind", "Estimate")):
-            ax.set_title(name, fontsize=plot.STYLE["font.size"], fontweight="semibold", pad=14)
         # Labels only on the outer edges.
         for ax in axes[:-1].ravel():
             ax.set_xlabel("")
@@ -229,7 +221,7 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
     estimate and the estimate of the pure transport model of each case drawn. The RMSE of
     the pure transport model is a dashed line, and `pure_estimates` is None when that model
     was not fit. A gray line is the RMS of the HRRR wind at every image. The panels share
-    one axis. Return the figure.
+    one axis, and the legend is below them, clear of the lines. Return the figure.
     """
     columns = len(winds)
 
@@ -251,7 +243,8 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
         fig, axes = plt.subplots(
             1,
             columns,
-            figsize=(plot.PANEL_WIDTH * columns, plot.PANEL_HEIGHT),
+            # A little taller than a panel, for the legend below.
+            figsize=(plot.PANEL_WIDTH * columns, 1.15 * plot.PANEL_HEIGHT),
             squeeze=False,
             layout="constrained",
         )
@@ -300,9 +293,18 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
             )
             if col == 0:
                 ax.set_ylabel(winds[0].units)
-                ax.legend(frameon=False, loc="best", fontsize=plot.STYLE["xtick.labelsize"])
             else:
                 ax.tick_params(labelleft=False)
+        # One legend for every panel, below them.
+        handles, names = axes[0, 0].get_legend_handles_labels()
+        fig.legend(
+            handles,
+            names,
+            frameon=False,
+            loc="outside lower center",
+            ncols=len(names),
+            fontsize=plot.STYLE["xtick.labelsize"],
+        )
         plt.close(fig)
     return fig
 
@@ -313,11 +315,10 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
 def data_settings():
     """Return the settings that decide the data of the cases, with the names of the cases.
 
-    They are saved with a fit, and `compare.py` runs only if they are still the same.
+    A case's name holds its day, hour and level. They are saved with a fit, and `compare.py` runs only if they are still the same.
     """
     return {
         "SIDE": settings.SIDE,
-        "LEVEL": settings.LEVEL,
         "HOURS": settings.HOURS,
         "FACTOR": settings.FACTOR,
         "VARIABLE": settings.VARIABLE,
@@ -398,7 +399,7 @@ def run():
 
     write.label_cases(summaries)
     labels = [summary["label"] for summary in summaries]
-    fig = figure_cases(shown(labels), shown(scalars), shown(winds), shown(estimates))
+    fig = figure_cases(shown(labels), shown(scalars), shown(winds))
     fig.savefig(folder / "cases.pdf")
     fig = figure_estimate(labels, winds, estimates, pure_estimates)
     fig.savefig(folder / "estimate.pdf")
@@ -421,10 +422,11 @@ def look():
     labels = [summary["label"] for summary in summaries]
     folder = write.GENERATED
     folder.mkdir(parents=True, exist_ok=True)
-    fig = figure_cases(shown(labels), shown(scalars), shown(winds), None)
+    fig = figure_cases(shown(labels), shown(scalars), shown(winds))
     fig.savefig(folder / "cases.pdf")
     (folder / "cases_table.tex").write_text(write.cases_table(summaries))
     print(f"wrote cases.pdf and cases_table.tex in {folder}", flush=True)
+    write.print_cases_table(summaries)
 
 
 if __name__ == "__main__":
