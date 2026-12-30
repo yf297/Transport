@@ -8,7 +8,7 @@ results/hrrr: the settings it was made with and the windows of each case in drif
 and the estimated winds in drift.pt.
 
 Nothing is compared and nothing is written into the paper here. `comparison.py --drift`
-reads the saved fit, and chooses the window and the bandwidth of each case there.
+reads the saved fit, and draws the RMSE of every window and bandwidth of each case.
 """
 
 import torch

@@ -37,7 +37,8 @@ _ARROW_WIDTH = 0.0051
 # in the units of the velocity, is this fraction of the panel's width long.
 _ARROW_SPEED = 20.0
 _ARROW_LENGTH = 0.12
-# A velocity panel draws arrows at this many of its points, picked at random.
+# A panel draws arrows at this many of its points, picked at random, whether the arrows
+# are alone or over a scalar. The same points then get their arrows at the same places.
 _N_ARROWS = 200
 # The arrows are spread out: no two are closer than this fraction of the spacing that as
 # many arrows would have on an even lattice over the panel. At 0 the pick is plain random.
@@ -49,7 +50,6 @@ _ARROW_SPACING = 0.7
 _OVER_OUTLINE_COLOR = "#ffffff"
 _OVER_OUTLINE_WIDTH = 0.4
 _OVER_WIDTH = 0.0062
-_N_ARROWS_OVER = 200
 # A title starts this far above its panel, as a fraction of the panel's height.
 _TITLE_HEIGHT = 1.03
 # Scalar panels draw an image, from black through purple and orange to a pale yellow.
@@ -154,11 +154,12 @@ def draw_velocity(ax, velocity, time, extent, color):
 def draw_velocity_over(ax, velocity, time, color):
     """Draw a velocity at `time` as arrows over the scalar of a panel, and return them.
 
-    The panel must already hold a scalar, drawn by `draw_scalar` at the same time. The
-    arrows have a white outline and are at `_N_ARROWS_OVER` of the points, picked at random
-    but spread out. A speed has the length it has in every other panel.
+    The panel must already hold a scalar, drawn by `draw_scalar` or `draw_scalar_bands` at
+    the same time. The arrows have a white outline and are at `_N_ARROWS` of the points,
+    picked as `draw_velocity` picks them. A speed has the length it has in every other
+    panel.
     """
-    arrows = _arrows(ax, velocity, time, _N_ARROWS_OVER, color, _OVER_WIDTH)
+    arrows = _arrows(ax, velocity, time, _N_ARROWS, color, _OVER_WIDTH)
     # The outline is a stroke around each arrow, drawn under its color.
     outline = matplotlib.patheffects.withStroke(
         linewidth=_OVER_OUTLINE_WIDTH,

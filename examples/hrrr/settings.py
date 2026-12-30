@@ -10,14 +10,14 @@ settings than those here, and names the script to run.
 # After a change here, run `cases.py` and every fit script again.
 
 # Side of each square region, in km.
-SIDE = 420
+SIDE = 750
 # Hours after the first image.
 HOURS = 4
 # Every image of a case is a forecast of one HRRR run, the one that started this many
 # hours before the first image. At 0 the first image would be the run's analysis, its
 # starting state, which the model is still adjusting to. HRRR starts a run every hour, and
 # a run reaches 18 hours, so LEAD + HOURS can be at most 18.
-LEAD = 2
+LEAD = 3
 # Keep every FACTOR-th point of HRRR's 3 km grid.
 FACTOR = 4
 # The scalar: "water_vapor" or "dewpoint".
@@ -28,11 +28,10 @@ VARIABLE = "dewpoint"
 # the first image, in UTC, and `level` the pressure level, in mb. A case can also set its
 # own "side" in km. The paper names the cases A, B, C and so on, in the order of this list.
 CASES = [
-    {"place": "Carolina","center": (-82, 35), "date": "2024-09-18", "hour": 6, "level": 400}
+    {"place": "Carolina", "center": (-82, 35), "date": "2024-09-18", "hour": 6, "level": 400},
 ]
 # Positions in CASES of the cases drawn in the figure of the cases. Every other figure
 # draws all cases. After a change here, run only `cases.py`.
-#FIGURE_CASES = [0, 1]
 FIGURE_CASES = list(range(len(CASES)))
 
 # ----------------------------------------------------------------------------- transport fit
@@ -40,7 +39,7 @@ FIGURE_CASES = list(range(len(CASES)))
 
 FLOW = {"hidden": 96, "depth": 4, "n_blocks": 4}
 # The sizes of the warp are set apart from those of the flow.
-WARP = {"hidden": 48, "depth": 2, "n_blocks": 2}
+WARP = {"hidden": 96, "depth": 4, "n_blocks": 2}
 MODEL = {
     "smoothness": 1.5,
     # The lengthscale of space, which stays fixed.
@@ -54,7 +53,7 @@ MODEL = {
 PURE = False
 FIT = {
     # None fits all the points at every step. A number fits that many random points.
-    "batch_size": None,
+    "batch_size": 4000,
     "max_steps": 600,
     "lr_flow": 0.003,
     "lr_covariance": 0.02,
@@ -67,18 +66,18 @@ FIT = {
 # `fit_optical_flow.py`.
 
 # The drift model is fit with each of these window sides, and each fit is smoothed with a
-# kernel of each of these widths. The pair with the lowest RMSE at the centers of the
-# largest window, which are the common set, is kept for each case.
+# kernel of each of these widths. The comparison draws the RMSE of every pair, each window
+# as a method of its own, at the centers of the largest window, which are the common set.
 DRIFT = {
-    "windows_km": [144, 196],
+    "windows_km": [144, 192],
     "stride_km": 24,
     "bandwidths_km": [24, 36, 48],
     "smoothness": 1.5,
     "max_steps": 100,
     "chunk": 256,
 }
-# TV-L1 is fit with each of these weights of matching the images, and the one with the
-# lowest RMSE on the common set is kept for each case.
+# TV-L1 is fit with each of these weights of matching the images. The comparison draws the
+# RMSE of every one on the common set.
 OPTICAL_FLOW = {"attachments": [10, 20, 30, 40, 50]}
 
 # ----------------------------------------------------------------------------- every fit

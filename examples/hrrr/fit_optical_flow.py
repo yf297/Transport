@@ -7,7 +7,7 @@ the settings. The fit goes to results/hrrr: the settings it was made with in
 optical_flow.json, and the estimated winds in optical_flow.pt. This needs no GPU.
 
 Nothing is compared and nothing is written into the paper here. `comparison.py` reads the
-saved fit, and chooses the attachment of each case there.
+saved fit, and draws the RMSE of every attachment of each case.
 """
 
 import torch

@@ -1,9 +1,12 @@
+"""Neural networks of the transport model: the flow, and the warp of its labels."""
+
 import torch
 from torch import nn
 
 from ..samples import VelocitySample
 
-
+# The Lipschitz constant of a block's network is kept at or below this. It is under 1, so
+# every block is invertible.
 _LIPSCHITZ_LIMIT = 0.95
 
 

@@ -47,9 +47,9 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
     estimate = flow.velocity(wind.points)
 
     fitted = {
-        "variance": float(gp.variance),
+        "variance": gp.variance,
         "time_lengthscale_hours": gp.time_lengthscale / HOUR,
-        "noise_variance": float(gp.noise_variance),
+        "noise_variance": gp.noise_variance,
     }
     return estimate, fitted
 

@@ -21,11 +21,11 @@ def fit_scalar(
     """Fit the flow, the warp and the covariance of `gp` to a scalar by maximum likelihood.
 
     The fit takes `max_steps` steps of Adam, and step 0 only reports the starting values.
-    The warp trains at the learning rate of the flow.
-    Each step uses every point if `batch_size` is None, and otherwise `batch_size` points
-    drawn at random over all times and positions. Every learning rate falls in a straight
-    line to zero after the last step. The report, every `log_every` steps, compares the
-    estimate with the velocity sample `reference` if there is one.
+    The warp trains at the learning rate of the flow. Each step uses every point if
+    `batch_size` is None, and otherwise `batch_size` points drawn at random over all times
+    and positions. Every learning rate falls in a straight line to zero after the last
+    step. The report, every `log_every` steps, compares the estimate with the velocity
+    sample `reference` if there is one.
     """
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
