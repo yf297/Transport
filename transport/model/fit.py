@@ -70,23 +70,19 @@ def fit_scalar(
 
 
 def _report_rates(optimizer):
-    """Print the current learning rate of each group of parameters."""
-    rates = []
+    """Print the current learning rate of each group of parameters, one to a line."""
+    print("  Learning rates")
     for group in optimizer.param_groups:
-        rates.append(f"{group['name']} {group['lr']:.2g}")
-    print(f"  Learning rates: {', '.join(rates)}")
+        print(f"    {group['name']}: {group['lr']:.2g}")
 
 
 def _report_gp(gp, scalar):
-    """Print the lengthscale of time and the noise variance in the units of the data."""
-    squared_units = None
-    if scalar.units is not None:
-        squared_units = f"({scalar.units})^2"
+    """Print the lengthscale of time, and the noise as a fraction of the starting variance."""
     time = _quantity(gp.time_lengthscale, scalar.points.time_units)
     if scalar.points.time_units == "s":
         time = _quantity(gp.time_lengthscale / HOUR, "hours")
     print(f"  Lengthscale in time: {time}")
-    print(f"  Noise variance: {_quantity(gp.noise_variance, squared_units)}")
+    print(f"  Noise fraction: {gp.likelihood.noise.item():.4g}")
 
 
 def _report_error(flow, reference):
