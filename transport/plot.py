@@ -21,17 +21,16 @@ STYLE = {
     "xtick.labelsize": 6.5,
     "ytick.labelsize": 6.5,
 }
-# Every panel draws over the same pale map. Its borders are slate, and thick enough to
-# show over a scalar.
+# Every panel draws over the same slate map.
 _MAP = {
-    "sea": "#d3dce6",
-    "land": "#eef1f4",
-    "border": "#33475b",
-    "coast_width": 0.6,
-    "state_width": 0.4,
+    "sea": "#3f5172",
+    "land": "#2f3b52",
+    "border": "#7486a8",
+    "coast_width": 0.55,
+    "state_width": 0.35,
 }
-# The arrows of a reference velocity are crimson.
-ARROW_COLOR = "#8f0f45"
+# The arrows of a reference velocity are bright cyan.
+ARROW_COLOR = "#22d3ee"
 # The width of an arrow's shaft, as a fraction of the panel's width.
 _ARROW_WIDTH = 0.0051
 # An arrow's length is proportional to its speed. In every panel, an arrow at this speed,
@@ -44,25 +43,17 @@ _N_ARROWS = 200
 # many arrows would have on an even lattice over the panel. At 0 the pick is plain random.
 # Much above 0.7 there is no room for all the arrows, and a panel draws fewer.
 _ARROW_SPACING = 0.7
-# The arrows of a reference velocity over a scalar are the same crimson, which shows on
-# every color of the scalar's scale and is far from the slate of the borders. A white
-# outline, this many points wide, sets the arrows off where they cross a border and over
-# the dark end of the scale. Arrows over a scalar are thicker, so that both they and the
-# scalar stay in view.
-OVER_COLOR = ARROW_COLOR
+# Arrows over a scalar have a white outline, this many points wide, which sets them off
+# where they cross a border and over the dark end of the scale. They are thicker than the
+# arrows of a velocity panel, so that both they and the scalar stay in view.
 _OVER_OUTLINE_COLOR = "#ffffff"
 _OVER_OUTLINE_WIDTH = 0.4
 _OVER_WIDTH = 0.0062
 _N_ARROWS_OVER = 200
 # A title starts this far above its panel, as a fraction of the panel's height.
 _TITLE_HEIGHT = 1.03
-# Scalar panels draw an image from pale lemon, through green, to a deep blue. The scale
-# covers a wide range of lightness, in even steps, so that fine detail shows. Its dark end
-# is still lighter than the arrows.
-_SCALAR_CMAP = matplotlib.colors.LinearSegmentedColormap.from_list(
-    "scalar",
-    ["#ffffe3", "#cdebc4", "#84cfbd", "#4aa6c6", "#2b7bb0"],
-)
+# Scalar panels draw an image, from black through purple and orange to a pale yellow.
+_SCALAR_CMAP = matplotlib.colormaps["magma"]
 # A scalar in bands has about this many, between round values. With many bands, a rough
 # scalar has ragged edges and a smooth one clean curves, and small features keep a band.
 _N_BANDS = 20

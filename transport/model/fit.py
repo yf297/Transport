@@ -18,9 +18,10 @@ def fit_scalar(
     log_every=5,
     device="cpu",
 ):
-    """Fit the flow and the covariance of `gp` to a scalar by maximum likelihood.
+    """Fit the flow, the warp and the covariance of `gp` to a scalar by maximum likelihood.
 
     The fit takes `max_steps` steps of Adam, and step 0 only reports the starting values.
+    The warp trains at the learning rate of the flow.
     Each step uses every point if `batch_size` is None, and otherwise `batch_size` points
     drawn at random over all times and positions. Every learning rate falls in a straight
     line to zero after the last step. The report, every `log_every` steps, compares the
@@ -31,8 +32,10 @@ def fit_scalar(
 
     gp.to(device)
     gp.train()
+    # The warp trains with the flow, at its learning rate.
+    flow_parameters = list(gp.flow.parameters()) + list(gp.warp.parameters())
     groups = [
-        {"params": gp.flow.parameters(), "name": "flow", "lr": lr_flow},
+        {"params": flow_parameters, "name": "flow", "lr": lr_flow},
         {"params": gp.covar_module.parameters(), "name": "covariance", "lr": lr_covariance},
         {"params": gp.likelihood.parameters(), "name": "noise", "lr": lr_noise},
     ]
@@ -59,7 +62,7 @@ def fit_scalar(
                     _report_rates(optimizer)
                     _report_gp(gp, scalar)
                     if reference is not None:
-                        _report_error(gp.flow, reference, device)
+                        _report_error(gp.flow, reference)
                     print(flush=True)
     finally:
         # Return the model to the CPU even when training is interrupted.
@@ -80,13 +83,12 @@ def _report_gp(gp, scalar):
     if scalar.units is not None:
         squared_units = f"({scalar.units})^2"
     print(f"  Variance: {_quantity(gp.variance, squared_units)}")
-    low, high = gp.lengthscale_range
+    length = gp.lengthscale
     length_units = scalar.points.length_units
     if length_units == "m":
-        low = low / KM
-        high = high / KM
+        length = length / KM
         length_units = "km"
-    print(f"  Lengthscale in space: from {low:.4g} to {_quantity(high, length_units)}")
+    print(f"  Lengthscale in space: {_quantity(length, length_units)}")
     time = _quantity(gp.time_lengthscale, scalar.points.time_units)
     if scalar.points.time_units == "s":
         time = _quantity(gp.time_lengthscale / HOUR, "hours")
@@ -94,9 +96,9 @@ def _report_gp(gp, scalar):
     print(f"  Noise variance: {_quantity(gp.noise_variance, squared_units)}")
 
 
-def _report_error(flow, reference, device):
+def _report_error(flow, reference):
     """Print the RMS of the reference and the vector RMSE, overall and at each time."""
-    estimate = flow.velocity_sample(reference.points, device=device)
+    estimate = flow.velocity(reference.points)
     speed = reference.speed()
     error = (reference - estimate).speed()
     print(f"  Vector RMSE: {_quantity(error.rms(), reference.units)}")

@@ -22,8 +22,10 @@ def small_fit(points, batch_size):
     torch.manual_seed(0)
     scalar = transport.ScalarSample(points, torch.randn(len(points.TXY)), None)
     flow = transport.NeuralFlow(transport.Scaling(points), hidden=8, depth=2, n_blocks=2)
+    warp = transport.NeuralWarp(hidden=4, depth=1, n_blocks=1)
     gp = transport.TransportGP(
         flow,
+        warp,
         smoothness=1.5,
         mean=0.0,
         variance=1.0,

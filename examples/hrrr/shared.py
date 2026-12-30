@@ -35,8 +35,8 @@ TRANSPORT_COLOR = "#c2410c"
 
 
 def case_key(case):
-    """Return a case's name in messages, as in michigan_2024-05-20_12utc_from09utc_500mb."""
-    key = f"{case['date']}_{case['hour']:02d}utc_from{case['analysis']:02d}utc_{case['level']}mb"
+    """Return a case's name in messages, as in michigan_2024-05-20_12utc_500mb."""
+    key = f"{case['date']}_{case['hour']:02d}utc_{case['level']}mb"
     if case.get("place"):
         place = case["place"].lower().replace(" ", "_")
         key = f"{place}_{key}"
@@ -54,7 +54,7 @@ def load_case(case):
     side = case.get("side", settings.SIDE)
     scalar, wind = transport.hrrr.load(
         date=f"{case['date']} {case['hour']:02d}:00",
-        analysis=f"{case['date']} {case['analysis']:02d}:00",
+        lead=settings.LEAD,
         hours=settings.HOURS,
         level=case["level"],
         center=case["center"],
@@ -84,8 +84,8 @@ def rmse(estimate, wind):
 def data_settings():
     """Return the settings every fit depends on: the data of the cases, and the seed.
 
-    A case's key holds its place, its day, its hour, the hour of its analysis and its
-    level. Its center and its side are held beside it.
+    A case's key holds its place, its day, its hour and its level. Its center and its
+    side are held beside it.
     """
     cases = []
     for case in settings.CASES:
@@ -97,6 +97,7 @@ def data_settings():
         cases.append(described)
     return {
         "HOURS": settings.HOURS,
+        "LEAD": settings.LEAD,
         "FACTOR": settings.FACTOR,
         "VARIABLE": settings.VARIABLE,
         "SEED": settings.SEED,
@@ -108,6 +109,7 @@ def transport_settings():
     """Return the settings a fit of the transport model is made with."""
     chosen = data_settings()
     chosen["FLOW"] = settings.FLOW
+    chosen["WARP"] = settings.WARP
     chosen["MODEL"] = settings.MODEL
     chosen["FIT"] = settings.FIT
     chosen["PURE"] = settings.PURE

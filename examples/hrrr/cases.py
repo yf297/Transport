@@ -101,15 +101,15 @@ def shown(items):
 
 
 def figure_cases(labels, scalars, winds):
-    """Draw Figure 1: one row per case, the scalar at three images with the wind over it.
+    """Draw Figure 1: one row per case, the scalar at three images and the HRRR wind.
 
     `labels`, `scalars` and `winds` hold the name, the scalar and the HRRR wind of each
-    case drawn. The three images are the first, the middle and the last, and the arrows
-    of the wind are at the same places in each. A key above the last panel of the first
-    row gives the length of the arrows. Return the figure.
+    case drawn. The scalar is drawn at the first, the middle and the last image, and the
+    HRRR wind at the middle image. A key above the first HRRR wind gives the length of the
+    arrows. Return the figure.
     """
     rows = len(scalars)
-    columns = 3
+    columns = 4
     with matplotlib.rc_context(plot.STYLE):
         fig, axes = plt.subplots(
             rows,
@@ -123,16 +123,16 @@ def figure_cases(labels, scalars, winds):
             scalar = scalars[row]
             wind = winds[row]
             extent = plot.map_extent(scalar)
-            scale = plot.band_scale(scalar)
+            scale = plot.color_scale(scalar)
             times = scalar.points.T.unique().tolist()
-            shown_times = [times[0], times[len(times) // 2], times[-1]]
-            for col in range(columns):
-                time = shown_times[col]
-                plot.draw_scalar_bands(axes[row, col], scalar, time, extent, scale)
-                arrows = plot.draw_velocity_over(axes[row, col], wind, time, plot.OVER_COLOR)
+            middle = times[len(times) // 2]
+            plot.draw_scalar(axes[row, 0], scalar, times[0], extent, scale)
+            plot.draw_scalar(axes[row, 1], scalar, middle, extent, scale)
+            plot.draw_scalar(axes[row, 2], scalar, times[-1], extent, scale)
+            arrows = plot.draw_velocity(axes[row, 3], wind, middle, extent, plot.ARROW_COLOR)
             if row == 0:
-                plot.draw_key(axes[row, columns - 1], arrows, wind.units)
-            colorbar = fig.colorbar(scale, ax=axes[row, :], shrink=0.8, extend="both")
+                plot.draw_key(axes[row, 3], arrows, wind.units)
+            colorbar = fig.colorbar(scale, ax=axes[row, :3], shrink=0.8, extend="both")
             name = shared.SCALAR_NAMES[settings.VARIABLE].capitalize()
             colorbar.set_label(f"{name} ({scalar.units})")
             # The case's name, in bold, left of the row's y labels.
@@ -146,6 +146,14 @@ def figure_cases(labels, scalars, winds):
                 va="center",
                 fontweight="semibold",
             )
+        # The name of the column of arrows, in bold above the first row. The gap, in
+        # points, leaves room for the line with the time.
+        axes[0, 3].set_title(
+            "HRRR wind",
+            fontsize=plot.STYLE["font.size"],
+            fontweight="semibold",
+            pad=14,
+        )
         # Labels only on the outer edges.
         for ax in axes[:-1].ravel():
             ax.set_xlabel("")

@@ -32,21 +32,23 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
     torch.manual_seed(settings.SEED)
     scaling = transport.Scaling(scalar.points)
     flow = transport.NeuralFlow(scaling, **settings.FLOW)
+    warp = transport.NeuralWarp(**settings.WARP)
     gp = transport.TransportGP(
         flow=flow,
+        warp=warp,
         smoothness=settings.MODEL["smoothness"],
         mean=scalar.mean(),
         variance=scalar.variance(),
         lengthscale=settings.MODEL["lengthscale_km"] * KM,
         time_lengthscale=time_lengthscale_hours * HOUR,
         noise_variance=settings.MODEL["noise_fraction"] * scalar.variance(),
-        lengthscale_per_side=settings.MODEL["lengthscale_per_side"],
     )
     transport.fit_scalar(gp, scalar, reference=wind, device=settings.DEVICE, **settings.FIT)
-    estimate = flow.velocity_sample(wind.points, device=settings.DEVICE)
+    estimate = flow.velocity(wind.points)
 
     fitted = {
         "variance": float(gp.variance),
+        "lengthscale_km": gp.lengthscale / KM,
         "time_lengthscale_hours": gp.time_lengthscale / HOUR,
         "noise_variance": float(gp.noise_variance),
     }
