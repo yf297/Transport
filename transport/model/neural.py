@@ -8,23 +8,19 @@ from ..samples import VelocitySample
 # The Lipschitz constant of a block's network is kept at or below this. It is under 1, so
 # every block is invertible.
 _LIPSCHITZ_LIMIT = 0.95
-# GELU is never steeper than this, and tanh never steeper than 1.
-_GELU_SLOPE = 1.129
 
 
 def _shrink_factor(block):
     """Return the factor that keeps the Lipschitz constant of a block's network at the limit.
 
     The constant is at most the product of the largest singular values of the weights of
-    the block's linear layers, times `_GELU_SLOPE` for every GELU. The factor is 1 when
+    the block's linear layers, because tanh is never steeper than 1. The factor is 1 when
     that product is below `_LIPSCHITZ_LIMIT`.
     """
     bound = 1.0
     for layer in block.modules():
         if isinstance(layer, nn.Linear):
             bound = bound * torch.linalg.matrix_norm(layer.weight, ord=2)
-        if isinstance(layer, nn.GELU):
-            bound = bound * _GELU_SLOPE
     return _LIPSCHITZ_LIMIT / bound.clamp(min=_LIPSCHITZ_LIMIT)
 
 
@@ -87,7 +83,7 @@ class NeuralFlow(nn.Module):
 class ResidualBlock(nn.Module):
     """A block that moves x to x + t g(t, x), which leaves x in place at time zero.
 
-    g is a GELU network that starts near zero, plus the bias of its last layer, which moves
+    g is a tanh network that starts near zero, plus the bias of its last layer, which moves
     every position at the same rate, as a uniform wind does. The first layer of the network
     is W x + b + t c. The time enters only through c, `time_bias`, so every weight matrix
     acts on position alone. The block is invertible in x for times from 0 to 1, because the
@@ -101,9 +97,9 @@ class ResidualBlock(nn.Module):
         self.time_bias = nn.Parameter(torch.zeros(hidden))
         layers = []
         for layer in range(depth - 1):
-            layers.append(nn.GELU())
+            layers.append(nn.Tanh())
             layers.append(nn.Linear(hidden, hidden))
-        layers.append(nn.GELU())
+        layers.append(nn.Tanh())
         self.middle = nn.Sequential(*layers)
         self.last = nn.Linear(hidden, 2)
         nn.init.normal_(self.last.weight, std=1e-3)
