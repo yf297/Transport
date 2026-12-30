@@ -15,7 +15,6 @@ estimate.
 | Folder | Contents |
 | --- | --- |
 | `transport` | The package, with the subfolders `loaders`, `model` and `baselines`. |
-| `tests` | Its tests. |
 | `examples/hrrr` | The HRRR example of the paper: `settings.py`, three scripts that fit, three that write tables and figures, and `shared.py`. |
 | `results` | What the examples save. Not in git. |
 | `paper` | The paper, a clone of its Overleaf project with its own git history. Not in this repository's git. |
