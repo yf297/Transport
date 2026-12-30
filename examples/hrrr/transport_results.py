@@ -6,10 +6,8 @@ Nothing is fit here. The fit is the one `fit_transport.py` saved in results/hrrr
 script stops if there is none, or if it was not made with the settings in settings.py.
 Each case is loaded again for its HRRR wind, which gives the RMSE of the saved estimate.
 The table of the fits (fit_table.tex) and the figure of the estimate (estimate.pdf) go to
-paper/generated/hrrr, and the table is also printed. This needs no GPU.
+paper/generated/hrrr. This needs no GPU.
 """
-
-import math
 
 import matplotlib
 import matplotlib.pyplot as plt
@@ -31,33 +29,14 @@ RING_COLOR = "#2b2b2b"
 # ----------------------------------------------------------------------------- table
 
 
-def significant(value, digits):
-    """Return the value with `digits` significant digits, without an exponent."""
-    if value == 0:
-        return "0"
-    power = math.floor(math.log10(abs(value)))
-    decimals = max(digits - 1 - power, 0)
-    return f"{value:.{decimals}f}"
-
-
-def physical(value):
-    """Return the value with three significant digits, as a power of ten when very small."""
-    if value == 0:
-        return "0"
-    power = math.floor(math.log10(abs(value)))
-    if -3 <= power < 4:
-        return significant(value, 3)
-    return power_of_ten(value)
-
-
 def power_of_ten(value):
     """Return the value as a number times a power of ten, with the exponent in small type."""
-    power = math.floor(math.log10(abs(value)))
-    mantissa = value / 10.0**power
-    return f"${mantissa:.2f} \\cdot 10^{{\\scriptscriptstyle {power}}}$"
+    # Python writes the value as 7.78e-02: the number, then the power.
+    number, power = f"{value:.2e}".split("e")
+    return f"${number} \\cdot 10^{{\\scriptscriptstyle {int(power)}}}$"
 
 
-def _bold(text):
+def bold(text):
     """Return the text in bold."""
     return f"\\textbf{{{text}}}"
 
@@ -87,14 +66,14 @@ def fit_table(summaries):
             pure = s["pure"]
             pure_rmse = f"{pure['rmse']:.2f}"
             if s["rmse"] < pure["rmse"]:
-                rmse = _bold(rmse)
+                rmse = bold(rmse)
             else:
-                pure_rmse = _bold(pure_rmse)
+                pure_rmse = bold(pure_rmse)
         if with_pure and i > 0:
             rows.append("\\midrule")
         cells = [
             s["label"],
-            physical(s["variance"]),
+            f"{s['variance']:.1f}",
             f"{s['time_lengthscale_hours']:.1f}",
             power_of_ten(s["noise_variance"]),
             f"{s['rms']:.2f}",
@@ -105,7 +84,7 @@ def fit_table(summaries):
             continue
         cells = [
             "",
-            physical(pure["variance"]),
+            f"{pure['variance']:.1f}",
             "$\\infty$",
             power_of_ten(pure["noise_variance"]),
             "",
@@ -113,57 +92,6 @@ def fit_table(summaries):
         ]
         rows.append(" & ".join(cells) + " \\\\")
     return shared.tabular(align, head, "\n".join(rows))
-
-
-def print_fit_table(summaries):
-    """Print the table of the fits as plain text, to read in the terminal.
-
-    It has the numbers of `fit_table`, with the two fits of a case named full and pure. A
-    star marks the lower RMSE of a case, where the paper's table has it in bold. Without
-    the pure transport model, a case has only its full row.
-    """
-    head = [
-        "case",
-        "fit",
-        "variance",
-        "l0 (h)",
-        "noise",
-        "RMS",
-        "RMSE",
-    ]
-    rows = [head]
-    for s in summaries:
-        with_pure = "pure" in s
-        star = ""
-        if with_pure:
-            pure = s["pure"]
-            pure_star = " *"
-            if s["rmse"] < pure["rmse"]:
-                star = " *"
-                pure_star = ""
-        cells = [
-            s["label"],
-            "full",
-            significant(s["variance"], 3),
-            f"{s['time_lengthscale_hours']:.1f}",
-            significant(s["noise_variance"], 3),
-            f"{s['rms']:.2f}",
-            f"{s['rmse']:.2f}{star}",
-        ]
-        rows.append(cells)
-        if not with_pure:
-            continue
-        cells = [
-            "",
-            "pure",
-            significant(pure["variance"], 3),
-            "inf",
-            significant(pure["noise_variance"], 3),
-            "",
-            f"{pure['rmse']:.2f}{pure_star}",
-        ]
-        rows.append(cells)
-    shared.print_rows(rows)
 
 
 # ----------------------------------------------------------------------------- figure
@@ -364,7 +292,6 @@ def results():
     fig = figure_estimate(labels, scalars, winds, estimates, pure_estimates)
     fig.savefig(folder / "estimate.pdf")
     print(f"wrote fit_table.tex and estimate.pdf in {folder}", flush=True)
-    print_fit_table(summaries)
 
 
 if __name__ == "__main__":
