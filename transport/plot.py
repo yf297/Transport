@@ -4,7 +4,6 @@ import cartopy.feature
 import matplotlib.axes
 import matplotlib.cm
 import matplotlib.colors
-import matplotlib.patheffects
 import numpy as np
 from matplotlib.ticker import MaxNLocator
 
@@ -15,7 +14,7 @@ PANEL_WIDTH = 2.1
 PANEL_HEIGHT = 1.9
 # The font sizes in points. A figure is made inside `matplotlib.rc_context(STYLE)`.
 STYLE = {
-    # The dots per inch of an image inside a saved figure, such as a scalar in bands.
+    # The dots per inch of an image inside a saved figure, such as a scalar.
     "figure.dpi": 300,
     "font.size": 7.5,
     "xtick.labelsize": 6.5,
@@ -37,26 +36,16 @@ _ARROW_WIDTH = 0.0051
 # in the units of the velocity, is this fraction of the panel's width long.
 _ARROW_SPEED = 20.0
 _ARROW_LENGTH = 0.12
-# A panel draws arrows at this many of its points, picked at random, whether the arrows
-# are alone or over a scalar. The same points then get their arrows at the same places.
+# A velocity panel draws arrows at this many of its points, picked at random.
 _N_ARROWS = 200
 # The arrows are spread out: no two are closer than this fraction of the spacing that as
 # many arrows would have on an even lattice over the panel. At 0 the pick is plain random.
 # Much above 0.7 there is no room for all the arrows, and a panel draws fewer.
 _ARROW_SPACING = 0.7
-# Arrows over a scalar have a white outline, this many points wide, which sets them off
-# where they cross a border and over the dark end of the scale. They are thicker than the
-# arrows of a velocity panel, so that both they and the scalar stay in view.
-_OVER_OUTLINE_COLOR = "#ffffff"
-_OVER_OUTLINE_WIDTH = 0.4
-_OVER_WIDTH = 0.0062
 # A title starts this far above its panel, as a fraction of the panel's height.
 _TITLE_HEIGHT = 1.03
 # Scalar panels draw an image, from black through purple and orange to a pale yellow.
 _SCALAR_CMAP = matplotlib.colormaps["magma"]
-# A scalar in bands has about this many, between round values. With many bands, a rough
-# scalar has ragged edges and a smooth one clean curves, and small features keep a band.
-_N_BANDS = 20
 # Wider regions drop their state lines, which would crowd the arrows.
 _STATES_MAX_SIDE = 2500 * KM
 
@@ -74,19 +63,6 @@ def color_scale(scalar):
     values = scalar.values.numpy()
     low, high = np.percentile(values[np.isfinite(values)], (0.5, 99.5))
     norm = matplotlib.colors.Normalize(low, high)
-    return matplotlib.cm.ScalarMappable(norm=norm, cmap=_SCALAR_CMAP)
-
-
-def band_scale(scalar):
-    """Return the color scale of a scalar in bands, each of one color.
-
-    There are about `_N_BANDS` bands, between round values, over all but the most extreme
-    1% of the scalar's values. The values beyond them have the colors of the two ends.
-    """
-    values = scalar.values.numpy()
-    low, high = np.percentile(values[np.isfinite(values)], (0.5, 99.5))
-    levels = MaxNLocator(nbins=_N_BANDS).tick_values(low, high)
-    norm = matplotlib.colors.BoundaryNorm(levels, _SCALAR_CMAP.N, extend="both")
     return matplotlib.cm.ScalarMappable(norm=norm, cmap=_SCALAR_CMAP)
 
 
@@ -113,32 +89,6 @@ def draw_scalar(ax, scalar, time, extent, scale):
     )
 
 
-def draw_scalar_bands(ax, scalar, time, extent, scale):
-    """Draw a gridded scalar at `time` in bands on a map, under the time, and return them.
-
-    A band is one flat color, so the scalar reads as a map of levels and not as a
-    photograph. `extent` is the region of the map, as `map_extent` returns it, and `scale`
-    the color scale, as `band_scale` returns it.
-    """
-    _panel(ax, scalar.points, time, extent)
-    # A saved figure keeps everything under the borders as one image. The outlines of the
-    # bands of a fine grid would make a very large file.
-    ax.set_rasterization_zorder(1.25)
-    x, y, image = _image(scalar, time)
-    # Called on the plain Matplotlib axes, so that Cartopy does not transform the bands.
-    return matplotlib.axes.Axes.contourf(
-        ax,
-        x,
-        y,
-        image,
-        levels=scale.norm.boundaries,
-        cmap=scale.cmap,
-        norm=scale.norm,
-        extend="both",
-        zorder=1,
-    )
-
-
 def draw_velocity(ax, velocity, time, extent, color):
     """Draw a velocity at `time` as arrows on a map, under the time, and return them.
 
@@ -148,34 +98,8 @@ def draw_velocity(ax, velocity, time, extent, color):
     length in every panel. `extent` is the region of the map, as `map_extent` returns it.
     """
     _panel(ax, velocity.points, time, extent)
-    return _arrows(ax, velocity, time, _N_ARROWS, color, _ARROW_WIDTH)
-
-
-def draw_velocity_over(ax, velocity, time, color):
-    """Draw a velocity at `time` as arrows over the scalar of a panel, and return them.
-
-    The panel must already hold a scalar, drawn by `draw_scalar` or `draw_scalar_bands` at
-    the same time. The arrows have a white outline and are at `_N_ARROWS` of the points,
-    picked as `draw_velocity` picks them. A speed has the length it has in every other
-    panel.
-    """
-    arrows = _arrows(ax, velocity, time, _N_ARROWS, color, _OVER_WIDTH)
-    # The outline is a stroke around each arrow, drawn under its color.
-    outline = matplotlib.patheffects.withStroke(
-        linewidth=_OVER_OUTLINE_WIDTH,
-        foreground=_OVER_OUTLINE_COLOR,
-    )
-    arrows.set_path_effects([outline])
-    return arrows
-
-
-def _arrows(ax, velocity, time, count, color, width):
-    """Draw arrows of a velocity at `time`, at `count` of its points, and return them.
-
-    `width` is the width of a shaft, as a fraction of the panel's width.
-    """
     XY, UV = _frame(velocity, time)
-    rows = _spread(ax, XY, count)
+    rows = _spread(ax, XY, _N_ARROWS)
     # Called on the plain Matplotlib axes, so that Cartopy does not transform the arrows.
     # Matplotlib leaves out the arrows that are not finite.
     return matplotlib.axes.Axes.quiver(
@@ -191,7 +115,7 @@ def _arrows(ax, velocity, time, count, color, width):
         pivot="mid",
         # Matplotlib would otherwise replace the shortest arrows with dots.
         minlength=0,
-        width=width,
+        width=_ARROW_WIDTH,
         # Head sizes are in shaft widths.
         headwidth=3.6,
         headlength=4.2,

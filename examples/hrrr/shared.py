@@ -26,9 +26,9 @@ SCALAR_NAMES = {"water_vapor": "water vapor", "dewpoint": "dew point"}
 # The names of the cases, in their order.
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 HEADER = "% Written by the scripts in examples/hrrr. Do not edit: run them again.\n"
-# The transport model is this burnt orange: the arrows of its estimate, and its dot in the
+# The transport model is this bright orange: the arrows of its estimate, and its dot in the
 # figure of the comparison.
-TRANSPORT_COLOR = "#c2410c"
+TRANSPORT_COLOR = "#ff8c1a"
 
 
 # ----------------------------------------------------------------------------- cases

@@ -106,16 +106,16 @@ def rms_at_images(speed):
     return curve
 
 
-def figure_estimate(labels, scalars, winds, estimates, pure_estimates):
+def figure_estimate(labels, winds, estimates, pure_estimates):
     """Draw Figure 2: the estimate of each case at its middle image, and its RMSE at every image.
 
-    `labels`, `scalars`, `winds`, `estimates` and `pure_estimates` hold the name, the
-    scalar, the HRRR wind, the estimate and the estimate of the pure transport model of
-    each case drawn. A case is one column.
+    `labels`, `winds`, `estimates` and `pure_estimates` hold the name, the HRRR wind, the
+    estimate and the estimate of the pure transport model of each case drawn. A case is
+    one column.
 
-    The first row draws the scalar at the middle image, under its time, with the estimate
-    over it in orange. Its arrows are at the places of those of Figure 1, and a key above
-    the last panel gives their length.
+    The first row draws the estimate at the middle image, under its time, as the HRRR wind
+    is drawn in Figure 1 but in orange. Its arrows are at the places of those of Figure 1,
+    and a key above the last panel gives their length.
 
     The second row draws the RMSE of the estimate at every image. The RMSE of the pure
     transport model is a dashed line, and `pure_estimates` is None when that model was not
@@ -148,19 +148,17 @@ def figure_estimate(labels, scalars, winds, estimates, pure_estimates):
         # The first row holds maps and the second does not, so each panel is made alone.
         grid = fig.add_gridspec(2, columns)
         for col in range(columns):
-            scalar = scalars[col]
             points = winds[col].points
             times = points.T.unique().tolist()
             middle = len(times) // 2
 
-            ax = fig.add_subplot(grid[0, col], projection=scalar.points.proj)
-            extent = plot.map_extent(scalar)
-            scale = plot.band_scale(scalar)
-            plot.draw_scalar_bands(ax, scalar, times[middle], extent, scale)
-            arrows = plot.draw_velocity_over(
+            ax = fig.add_subplot(grid[0, col], projection=points.proj)
+            extent = plot.map_extent(winds[col])
+            arrows = plot.draw_velocity(
                 ax,
                 estimates[col],
                 times[middle],
+                extent,
                 shared.TRANSPORT_COLOR,
             )
             if col == columns - 1:
@@ -253,7 +251,6 @@ def results():
 
     labels = shared.case_labels()
     summaries = []
-    scalars = []
     winds = []
     estimates = []
     pure_estimates = []
@@ -280,7 +277,6 @@ def results():
             }
             pure_estimates.append(pure_estimate)
         summaries.append(summary)
-        scalars.append(scalar)
         winds.append(wind)
         estimates.append(estimate)
     if not settings.PURE:
@@ -289,7 +285,7 @@ def results():
     folder = shared.GENERATED
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "fit_table.tex").write_text(fit_table(summaries))
-    fig = figure_estimate(labels, scalars, winds, estimates, pure_estimates)
+    fig = figure_estimate(labels, winds, estimates, pure_estimates)
     fig.savefig(folder / "estimate.pdf")
     print(f"wrote fit_table.tex and estimate.pdf in {folder}", flush=True)
 
