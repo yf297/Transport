@@ -10,7 +10,7 @@ settings than those here, and names the script to run.
 # After a change here, run `cases.py` and every fit script again.
 
 # Side of each square region, in km.
-SIDE = 750
+SIDE = 420
 # Hours after the first image.
 HOURS = 4
 # Every image of a case is a forecast of one HRRR run, the one that started this many
@@ -53,11 +53,13 @@ MODEL = {
 PURE = False
 FIT = {
     # None fits all the points at every step. A number fits that many random points.
-    "batch_size": 4000,
+    "batch_size": None,
     "max_steps": 600,
-    "lr_flow": 0.003,
-    "lr_covariance": 0.02,
-    "lr_noise": 0.01,
+    "lr_flow": 0.004,
+    "lr_warp": 0.002,
+    # The variance and the noise variance share one learning rate.
+    "lr_variance": 0.05,
+    "lr_time_lengthscale": 0.01,
     "log_every": 100,
 }
 
