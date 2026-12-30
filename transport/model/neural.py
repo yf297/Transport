@@ -8,6 +8,24 @@ from ..samples import VelocitySample
 # The Lipschitz constant of a block's network is kept at or below this. It is under 1, so
 # every block is invertible.
 _LIPSCHITZ_LIMIT = 0.95
+# GELU is never steeper than this, and tanh never steeper than 1.
+_GELU_SLOPE = 1.129
+
+
+def _shrink_factor(block):
+    """Return the factor that keeps the Lipschitz constant of a block's network at the limit.
+
+    The constant is at most the product of the largest singular values of the weights of
+    the block's linear layers, times `_GELU_SLOPE` for every GELU. The factor is 1 when
+    that product is below `_LIPSCHITZ_LIMIT`.
+    """
+    bound = 1.0
+    for layer in block.modules():
+        if isinstance(layer, nn.Linear):
+            bound = bound * torch.linalg.matrix_norm(layer.weight, ord=2)
+        if isinstance(layer, nn.GELU):
+            bound = bound * _GELU_SLOPE
+    return _LIPSCHITZ_LIMIT / bound.clamp(min=_LIPSCHITZ_LIMIT)
 
 
 class NeuralFlow(nn.Module):
@@ -15,6 +33,7 @@ class NeuralFlow(nn.Module):
 
     The flow takes (t, x) to a, a label that a parcel keeps as it moves. It passes x through
     one `ResidualBlock` after another, each with `depth` hidden layers of width `hidden`.
+    `depth` is at least 1.
 
     `forward` works in model units, and `velocity` in the units of the points.
     """
@@ -68,7 +87,7 @@ class NeuralFlow(nn.Module):
 class ResidualBlock(nn.Module):
     """A block that moves x to x + t g(t, x), which leaves x in place at time zero.
 
-    g is a tanh network that starts near zero, plus the bias of its last layer, which moves
+    g is a GELU network that starts near zero, plus the bias of its last layer, which moves
     every position at the same rate, as a uniform wind does. The first layer of the network
     is W x + b + t c. The time enters only through c, `time_bias`, so every weight matrix
     acts on position alone. The block is invertible in x for times from 0 to 1, because the
@@ -82,9 +101,9 @@ class ResidualBlock(nn.Module):
         self.time_bias = nn.Parameter(torch.zeros(hidden))
         layers = []
         for layer in range(depth - 1):
-            layers.append(nn.Tanh())
+            layers.append(nn.GELU())
             layers.append(nn.Linear(hidden, hidden))
-        layers.append(nn.Tanh())
+        layers.append(nn.GELU())
         self.middle = nn.Sequential(*layers)
         self.last = nn.Linear(hidden, 2)
         nn.init.normal_(self.last.weight, std=1e-3)
@@ -93,34 +112,20 @@ class ResidualBlock(nn.Module):
 
     def forward(self, T, XY):
         """Return the new positions `(N, 2)` of positions `XY (N, 2)` at times `T (N, 1)`."""
-        bound = self.lipschitz_bound()
-        shrink = _LIPSCHITZ_LIMIT / bound.clamp(min=_LIPSCHITZ_LIMIT)
+        shrink = _shrink_factor(self)
         features = self.first(XY) + T * self.time_bias
         features = self.middle(features)
         # The bias is added after the shrinking, so the limit does not scale it.
         g = shrink * nn.functional.linear(features, self.last.weight) + self.last.bias
         return XY + T * g
 
-    def lipschitz_bound(self):
-        """Return a bound on the Lipschitz constant in position of the network.
-
-        It is the product of the largest singular values of the weights, since tanh is
-        never steeper than 1. The time is in none of the weights.
-        """
-        bound = torch.linalg.matrix_norm(self.first.weight, ord=2)
-        for module in self.middle:
-            if isinstance(module, nn.Linear):
-                bound = bound * torch.linalg.matrix_norm(module.weight, ord=2)
-        bound = bound * torch.linalg.matrix_norm(self.last.weight, ord=2)
-        return bound
-
 
 class NeuralWarp(nn.Module):
     """A warp of `n_blocks` blocks that deforms the labels of the flow, the same at every time.
 
     It passes a label through one `WarpBlock` after another, each with `depth` hidden layers
-    of width `hidden`. It starts near the identity, and does not change the velocity of
-    the flow.
+    of width `hidden`. `depth` is at least 1. It starts near the identity, and does not
+    change the velocity of the flow.
     """
 
     def __init__(self, hidden=16, depth=2, n_blocks=2):
@@ -159,18 +164,5 @@ class WarpBlock(nn.Module):
 
     def forward(self, XY):
         """Return the new positions `(N, 2)` of positions `XY (N, 2)`."""
-        bound = self.lipschitz_bound()
-        shrink = _LIPSCHITZ_LIMIT / bound.clamp(min=_LIPSCHITZ_LIMIT)
+        shrink = _shrink_factor(self)
         return XY + shrink * self.network(XY)
-
-    def lipschitz_bound(self):
-        """Return a bound on the Lipschitz constant of the network.
-
-        It is the product of the largest singular values of the weights, since tanh is
-        never steeper than 1.
-        """
-        bound = torch.linalg.matrix_norm(self.network[0].weight, ord=2)
-        for module in self.network[1:]:
-            if isinstance(module, nn.Linear):
-                bound = bound * torch.linalg.matrix_norm(module.weight, ord=2)
-        return bound
