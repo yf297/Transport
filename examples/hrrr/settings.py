@@ -38,7 +38,7 @@ FIGURE_CASES = list(range(len(CASES)))
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `fit_transport.py` again.
 
-FLOW = {"hidden": 48, "depth": 4, "n_blocks": 4}
+FLOW = {"hidden": 96, "depth": 6, "n_blocks": 8}
 MODEL = {
     "smoothness": 1.5,
     # The lengthscale of space, which stays fixed.
@@ -54,8 +54,8 @@ FIT = {
     # None fits all the points at every step. A number fits that many random points.
     "batch_size": None,
     "max_steps": 600,
-    "lr_flow": 0.002,
-    "lr_covariance": 0.01,
+    "lr_flow": 0.003,
+    "lr_covariance": 0.02,
     "lr_noise": 0.01,
     "log_every": 100,
 }

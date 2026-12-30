@@ -77,14 +77,12 @@ class ResidualBlock(nn.Module):
         super().__init__()
         self.first = nn.Linear(2, hidden)
         # The features start nearly steady in time.
-        self.time_bias = nn.Parameter(torch.empty(hidden).uniform_(-0.05, 0.05))
+        self.time_bias = nn.Parameter(torch.empty(hidden).uniform_(-0.0025, 0.0025))
         layers = []
         for layer in range(depth - 1):
             layers.append(nn.Tanh())
             layers.append(nn.Linear(hidden, hidden))
         layers.append(nn.Tanh())
-        # A bias here would move every position by the same amount, which the kernel
-        # cannot see.
         last = nn.Linear(hidden, 2, bias=False)
         nn.init.normal_(last.weight, std=1e-3)
         layers.append(last)
