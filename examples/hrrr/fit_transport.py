@@ -19,7 +19,7 @@ import torch
 import settings
 import shared
 import transport
-from transport import HOUR, KM
+from transport import HOUR
 
 
 def fit_transport(scalar, wind, time_lengthscale_hours):
@@ -39,7 +39,6 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
         smoothness=settings.MODEL["smoothness"],
         mean=scalar.mean(),
         variance=scalar.variance(),
-        lengthscale=settings.MODEL["lengthscale_km"] * KM,
         time_lengthscale=time_lengthscale_hours * HOUR,
         noise_variance=settings.MODEL["noise_fraction"] * scalar.variance(),
     )

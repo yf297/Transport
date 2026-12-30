@@ -3,7 +3,6 @@
 import torch
 
 from ..units import HOUR
-from .gp import exact
 
 
 def fit_scalar(
@@ -13,34 +12,30 @@ def fit_scalar(
     batch_size=None,
     max_steps=100,
     lr_flow=0.004,
-    lr_warp=0.004,
-    lr_variance=0.01,
+    lr_warp=0.002,
+    lr_variance=0.05,
     lr_time_lengthscale=0.01,
     log_every=5,
     device="cpu",
 ):
     """Fit the flow, the warp and the covariance of `gp` to a scalar by maximum likelihood.
 
-    The fit takes `max_steps` steps of Adam, and step 0 only reports the starting values.
+    The fit takes `max_steps` steps of Adam, numbered from 1.
     Each step uses every point if `batch_size` is None, and otherwise `batch_size` points
     drawn at random over all times and positions.
 
     There are four learning rates: `lr_flow` for the flow, `lr_warp` for the warp,
     `lr_variance` for the variance and the noise variance together, and
-    `lr_time_lengthscale` for the lengthscale of time. Each falls in a straight line to
-    zero after the last step. The report, every `log_every` steps, compares the estimate
-    with the velocity sample `reference` if there is one.
+    `lr_time_lengthscale` for the lengthscale of time.
     """
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
 
     gp.to(device)
     gp.train()
-    # Without its kernel, the scale kernel holds only the variance.
     variance_parameters = list(gp.covar_module.parameters(recurse=False))
     noise_parameters = list(gp.likelihood.parameters())
-    # The kernel holds only the lengthscale of time.
-    time_parameters = list(gp.covar_module.base_kernel.parameters())
+    time_parameters = [gp.log_time_lengthscale]
     groups = [
         {"params": gp.flow.parameters(), "name": "flow", "lr": lr_flow},
         {"params": gp.warp.parameters(), "name": "warp", "lr": lr_warp},
@@ -48,33 +43,32 @@ def fit_scalar(
         {"params": time_parameters, "name": "time lengthscale", "lr": lr_time_lengthscale},
     ]
     optimizer = torch.optim.Adam(groups)
-    scheduler = torch.optim.lr_scheduler.PolynomialLR(optimizer, total_iters=max_steps, power=1)
+    scheduler = torch.optim.lr_scheduler.PolynomialLR(optimizer,
+                                                      total_iters=max_steps,
+                                                      power=1)
 
-    try:
-        with exact():
-            for step in range(max_steps + 1):
-                if step > 0:
-                    optimizer.zero_grad()
-                    if batch_size is None:
-                        loss = gp.loss(TXY, Z)
-                    else:
-                        # Drawn on the CPU, so a seed gives the same batches on any device.
-                        rows = torch.randperm(len(TXY))[:batch_size].to(device)
-                        loss = gp.loss(TXY[rows], Z[rows])
-                    loss.backward()
-                    optimizer.step()
-                    scheduler.step()
+    for step in range(1, max_steps + 1):
+        optimizer.zero_grad()
+        if batch_size is None:
+            loss = gp.loss(TXY, Z)
+        else:
+            # Drawn on the CPU, so a seed gives the same batches on any device.
+            rows = torch.randperm(len(TXY))[:batch_size].to(device)
+            loss = gp.loss(TXY[rows], Z[rows])
+        loss.backward()
+        optimizer.step()
+        scheduler.step()
 
-                if log_every and (step % log_every == 0 or step == max_steps):
-                    print(f"Step {step}")
-                    _report_rates(optimizer)
-                    _report_gp(gp, scalar)
-                    if reference is not None:
-                        _report_error(gp.flow, reference)
-                    print(flush=True)
-    finally:
-        # Return the model to the CPU even when training is interrupted.
-        gp.cpu()
+        if log_every and (step % log_every == 0 or step == max_steps):
+            print(f"Step {step}")
+            _report_rates(optimizer)
+            _report_gp(gp, scalar)
+            if reference is not None:
+                _report_error(gp.flow, reference)
+            print(flush=True)
+
+    # The model returns to the CPU, where the results are used.
+    gp.cpu()
 
 
 def _report_rates(optimizer):

@@ -1,10 +1,12 @@
 """Space-time drift model of Sahoo, Guinness and Reich (2022), a baseline for the transport GP."""
 
+import math
+
 import gpytorch
 import torch
 from torch import nn
 
-from ..model.gp import exact, matern
+from ..model.gp import exact
 from ..samples import VelocitySample
 from ..scaling import Scaling
 
@@ -254,7 +256,17 @@ def _covariance(TXY, velocity, shear, lengthscale, outputscale, smoothness):
     squared = squared + (gap_y / lengthscale[:, 2, None, None]).square()
     # The floor keeps the derivative of the square root finite on the diagonal.
     distance = squared.clamp_min(1e-12).sqrt()
-    return outputscale[:, None, None] * matern(distance, smoothness)
+    return outputscale[:, None, None] * _matern(distance, smoothness)
+
+
+def _matern(distance, smoothness):
+    """Return the Matérn correlation at scaled distances, for smoothness 0.5, 1.5 or 2.5."""
+    if smoothness == 0.5:
+        return torch.exp(-distance)
+    k = math.sqrt(2 * smoothness) * distance
+    if smoothness == 1.5:
+        return (1 + k) * torch.exp(-k)
+    return (1 + k + k.square() / 3) * torch.exp(-k)
 
 
 def _noisy_covariance(parameters, TXY, gp):

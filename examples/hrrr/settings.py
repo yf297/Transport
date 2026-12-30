@@ -42,8 +42,6 @@ FLOW = {"hidden": 96, "depth": 4, "n_blocks": 4}
 WARP = {"hidden": 96, "depth": 4, "n_blocks": 2}
 MODEL = {
     "smoothness": 1.5,
-    # The lengthscale of space, which stays fixed.
-    "lengthscale_km": 150,
     "time_lengthscale_hours": 12,
     # Starting noise variance, as a fraction of the variance.
     "noise_fraction": 0.01,
@@ -60,7 +58,7 @@ FIT = {
     # The variance and the noise variance share one learning rate.
     "lr_variance": 0.05,
     "lr_time_lengthscale": 0.01,
-    "log_every": 100,
+    "log_every": 50,
 }
 
 # ----------------------------------------------------------------------------- other methods
