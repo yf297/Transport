@@ -24,8 +24,8 @@ FIGURE_CASES = list(range(len(CASES)))
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `fit_transport.py`.
 
-FLOW = {"hidden": 128, "depth": 2, "n_blocks": 5}
-WARP = {"hidden": 128, "depth": 2, "n_blocks": 2}
+FLOW = {"hidden": 108, "depth": 2, "n_blocks": 8}
+WARP = {"hidden": 108, "depth": 2, "n_blocks": 3}
 MODEL = {
     "smoothness": 1.5,
     "time_lengthscale_hours": 12,
@@ -37,12 +37,12 @@ PURE = False
 FIT = {
     # None fits all the points at every step.
     "batch_size": None,
-    "max_steps": 350,
+    "max_steps": 400,
     "lr_flow": 0.004,
     "lr_warp": 0.002,
-    "lr_variance": 0.05,
+    "lr_variance": 0.04,
     "lr_time_lengthscale": 0.01,
-    "log_every": 50,
+    "log_every": 100,
 }
 
 # ----------------------------------------------------------------------------- other methods

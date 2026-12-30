@@ -33,17 +33,15 @@ from transport import plot
 
 # The transport model is the orange of the arrows of its estimate.
 TRANSPORT_COLOR = shared.TRANSPORT_COLOR
-# TV-L1 is one blue, from light for the smallest attachment to dark for the largest.
-OPTICAL_FLOW_LIGHT_COLOR = "#9cc3e6"
-OPTICAL_FLOW_DARK_COLOR = "#12467f"
-# The drift model is one purple, from light for the smallest bandwidth to dark for the largest.
-DRIFT_LIGHT_COLOR = "#c7b2e3"
-DRIFT_DARK_COLOR = "#4b2e83"
+# TV-L1 is blue, from a pale blue for the smallest attachment to navy for the largest.
+OPTICAL_FLOW_COLORS = ["#a8d8f8", "#1f77d0", "#061a40"]
+# The drift model is purple, from light for the smallest bandwidth to dark for the largest.
+DRIFT_COLORS = ["#c7b2e3", "#4b2e83"]
 # The background of the block of a case.
 BLOCK_COLOR = "#f4f4f4"
 # The RMS of the wind, beside a block.
 NOTE_COLOR = "#555555"
-DOT_SIZE = 5.5
+DOT_SIZE = 6.5
 # The heights of one lane, of the gap between two blocks, and of the axis with the legends,
 # in inches.
 LANE_HEIGHT = 0.2
@@ -105,9 +103,9 @@ def drift_methods(key, windows, estimates, points, truth):
 # ----------------------------------------------------------------------------- figure
 
 
-def shades(light, dark, count):
-    """Return `count` colors, from `light` for the first to `dark` for the last."""
-    colormap = matplotlib.colors.LinearSegmentedColormap.from_list("shades", [light, dark])
+def shades(ramp, count):
+    """Return `count` colors evenly along `ramp`, a list of colors from light to dark."""
+    colormap = matplotlib.colors.LinearSegmentedColormap.from_list("shades", ramp)
     colors = []
     for position in range(count):
         colors.append(colormap(position / max(count - 1, 1)))
@@ -190,11 +188,11 @@ def figure_comparison(labels, summaries, units):
                     draw_dots(ax, lane, values, [TRANSPORT_COLOR])
                 elif method["name"] == "TV-L1":
                     names.append("TV-L1")
-                    colors = shades(OPTICAL_FLOW_LIGHT_COLOR, OPTICAL_FLOW_DARK_COLOR, len(values))
+                    colors = shades(OPTICAL_FLOW_COLORS, len(values))
                     draw_dots(ax, lane, values, colors)
                 else:
                     names.append(f"Drift, {method['window_km']:g} km")
-                    colors = shades(DRIFT_LIGHT_COLOR, DRIFT_DARK_COLOR, len(values))
+                    colors = shades(DRIFT_COLORS, len(values))
                     draw_dots(ax, lane, values, colors)
             ax.set_yticks(range(len(methods)), names)
             # The first lane is at the top.
@@ -234,12 +232,12 @@ def figure_comparison(labels, summaries, units):
         # model, TV-L1, then the windows of the drift model, which share their bandwidths.
         methods = summaries[0]["methods"]
         attachments = methods[1]["settings"]
-        colors = shades(OPTICAL_FLOW_LIGHT_COLOR, OPTICAL_FLOW_DARK_COLOR, len(attachments))
+        colors = shades(OPTICAL_FLOW_COLORS, len(attachments))
         names = [f"{attachment:g}" for attachment in attachments]
         draw_legend(fig, "TV-L1 penalty $\\lambda$", "outside lower left", colors, names)
         if len(methods) > 2:
             bandwidths = methods[2]["settings"]
-            colors = shades(DRIFT_LIGHT_COLOR, DRIFT_DARK_COLOR, len(bandwidths))
+            colors = shades(DRIFT_COLORS, len(bandwidths))
             names = [f"{bandwidth:g} km" for bandwidth in bandwidths]
             draw_legend(fig, "Drift bandwidth", "outside lower right", colors, names)
         plt.close(fig)
