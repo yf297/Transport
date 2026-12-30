@@ -4,7 +4,7 @@
 # After a change here, run `cases.py` and every fit script.
 
 # Side of each region, in km.
-SIDE = 600
+SIDE = 420
 # Hours after the first image.
 HOURS = 4
 # Hours from the start of the HRRR run to the first image. LEAD + HOURS is at most 18.
@@ -16,11 +16,10 @@ VARIABLE = "dewpoint"
 
 # `center` is (longitude, latitude), `hour` is in UTC and `level` is in mb.
 CASES = [
-    #{"place": "Carolina", "center": (-87, 37), "date": "2024-09-28", "hour": 6, "level": 750},
-    {"place": "Carolina", "center": (-87, 36), "date": "2024-09-29", "hour": 6, "level": 550},
-    {"place": "Carolina", "center": (-87, 36), "date": "2024-09-29", "hour": 6, "level": 650},
-    {"place": "Carolina", "center": (-87, 36), "date": "2024-09-29", "hour": 6, "level": 750},
-    {"place": "Carolina", "center": (-87, 36), "date": "2024-09-29", "hour": 6, "level": 850}, # smoothness 0.5
+    {"place": "Carolina", "center": (-87, 37), "date": "2024-09-28", "hour": 6, "level": 750},
+    #{"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 6, "level": 650},
+    #{"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 6, "level": 750},
+    #{"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 6, "level": 850}, # smoothness 0.5
 
 ]
 # The cases drawn in the figure of the cases.
@@ -41,7 +40,7 @@ MODEL = {
 PURE = False
 FIT = {
     # None fits all the points at every step.
-    "batch_size": 3000,
+    "batch_size": None,
     "max_steps": 600,
     "lr_flow": 0.004,
     "lr_warp": 0.002,
