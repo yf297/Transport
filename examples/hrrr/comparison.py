@@ -22,28 +22,33 @@ paper/generated/hrrr. This needs no GPU.
 import argparse
 
 import matplotlib
-import matplotlib.patheffects
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.lines import Line2D
-from matplotlib.patches import Rectangle
 
 import settings
 import shared
 import transport
 from transport import plot
 
-# The transport model is the orange of the arrows of its estimate, and TV-L1 is blue. The
-# windows of the drift model share one hue, from this light green for the smallest window
-# to this dark green for the largest.
+# The transport model is the orange of the arrows of its estimate.
 TRANSPORT_COLOR = shared.TRANSPORT_COLOR
-OPTICAL_FLOW_COLOR = "#257de0"
-DRIFT_LIGHT_COLOR = "#3fc4a8"
-DRIFT_DARK_COLOR = "#00735f"
-# The marks of the legend are gray.
-REFERENCE_COLOR = "#8a8a8a"
-# The RMS of the HRRR wind is a solid dark line.
-RMS_COLOR = "#2b2b2b"
-NUMBER_COLOR = "#404040"
+# TV-L1 is one blue, from light for the smallest attachment to dark for the largest.
+OPTICAL_FLOW_LIGHT_COLOR = "#9cc3e6"
+OPTICAL_FLOW_DARK_COLOR = "#12467f"
+# The drift model is one purple, from light for the smallest bandwidth to dark for the largest.
+DRIFT_LIGHT_COLOR = "#c7b2e3"
+DRIFT_DARK_COLOR = "#4b2e83"
+# The background of the block of a case.
+BLOCK_COLOR = "#f4f4f4"
+# The RMS of the wind, beside a block.
+NOTE_COLOR = "#555555"
+DOT_SIZE = 5.5
+# The heights of one lane, of the gap between two blocks, and of the axis with the legends,
+# in inches.
+LANE_HEIGHT = 0.2
+GAP_HEIGHT = 0.15
+LEGEND_HEIGHT = 0.9
 
 # ----------------------------------------------------------------------------- methods
 
@@ -100,175 +105,143 @@ def drift_methods(key, windows, estimates, points, truth):
 # ----------------------------------------------------------------------------- figure
 
 
-def method_colors(methods):
-    """Return the color of each method of a case, in their order."""
-    drift_colors = matplotlib.colors.LinearSegmentedColormap.from_list(
-        "drift",
-        [DRIFT_LIGHT_COLOR, DRIFT_DARK_COLOR],
-    )
-    n_windows = 0
-    for method in methods:
-        if method["name"] == "Drift":
-            n_windows += 1
+def shades(light, dark, count):
+    """Return `count` colors, from `light` for the first to `dark` for the last."""
+    colormap = matplotlib.colors.LinearSegmentedColormap.from_list("shades", [light, dark])
     colors = []
-    window = 0
-    for method in methods:
-        if method["name"] == "Transport":
-            colors.append(TRANSPORT_COLOR)
-        elif method["name"] == "TV-L1":
-            colors.append(OPTICAL_FLOW_COLOR)
-        else:
-            # From 0 for the smallest window to 1 for the largest.
-            shade = window / max(n_windows - 1, 1)
-            colors.append(drift_colors(shade))
-            window += 1
+    for position in range(count):
+        colors.append(colormap(position / max(count - 1, 1)))
     return colors
 
 
+def draw_dots(ax, lane, values, colors):
+    """Draw the RMSE of each setting of a method as a dot in its lane."""
+    for value, color in zip(values, colors):
+        ax.plot(
+            value,
+            lane,
+            "o",
+            color=color,
+            markersize=DOT_SIZE,
+            markeredgecolor="white",
+            markeredgewidth=0.6,
+            zorder=3,
+        )
+
+
+def draw_legend(fig, title, place, colors, names):
+    """Draw a legend under the blocks, with a dot of each color beside its name."""
+    handles = []
+    for color, name in zip(colors, names):
+        handle = Line2D([], [], linestyle="", marker="o", color=color, markersize=DOT_SIZE)
+        handles.append(handle)
+    fig.legend(
+        handles,
+        names,
+        title=title,
+        loc=place,
+        ncols=len(handles),
+        frameon=False,
+        fontsize=plot.STYLE["xtick.labelsize"],
+        title_fontsize=plot.STYLE["xtick.labelsize"],
+        handletextpad=0.1,
+        columnspacing=0.9,
+        alignment="left",
+    )
+
+
 def figure_comparison(labels, summaries, units):
-    """Draw the figure of the comparison: the RMSE of every method, one panel per case.
+    """Draw the figure of the comparison: the RMSE of every method, one block per case.
 
     `labels` and `summaries` hold the name and the comparison of each case, and `units`
-    those of the wind. In a panel every method has a place along x. The transport model
-    is one dot, with a faint line across the panel at its RMSE. Every other method has a
-    dot for each of its settings, from left to right as the setting grows: the attachment
-    of TV-L1, and the bandwidth of a drift model. Its lowest RMSE is the filled dot, with
-    the number under it, and a pale tile spans its settings. A solid dark line is the RMS
-    of the HRRR wind on the common set. The panels share one axis, from zero to just above
-    the largest RMS of the cases. Return the figure.
+    those of the wind. The blocks are sorted by the RMS of the HRRR wind on the common
+    set, the largest at the top. That RMS is written beside the block. A block has one
+    lane for each method: the transport model, TV-L1, then each window of the drift
+    model. A lane has one dot at the RMSE of each setting of its method. The dots of
+    TV-L1 darken as the attachment grows, and those of a drift model as the bandwidth
+    grows. The blocks share one axis, which starts at zero. Return the figure.
     """
-    columns = len(summaries)
-    largest = max(summary["rms"] for summary in summaries)
-    top = 1.08 * largest
+    n_cases = len(summaries)
+    n_lanes = len(summaries[0]["methods"])
+    rms = [summary["rms"] for summary in summaries]
+    # The cases from the largest RMS of the wind to the smallest.
+    order = np.argsort(rms)[::-1]
+    height = n_cases * (n_lanes * LANE_HEIGHT + GAP_HEIGHT) + LEGEND_HEIGHT
     with matplotlib.rc_context(plot.STYLE):
         fig, axes = plt.subplots(
+            n_cases,
             1,
-            columns,
-            figsize=(plot.PANEL_WIDTH * columns, 1.2 * plot.PANEL_HEIGHT),
+            figsize=(3 * plot.PANEL_WIDTH, height),
             squeeze=False,
-            sharey=True,
+            sharex=True,
             layout="constrained",
         )
-        for col in range(columns):
-            ax = axes[0, col]
-            summary = summaries[col]
+        for row in range(n_cases):
+            ax = axes[row, 0]
+            case = order[row]
+            summary = summaries[case]
             methods = summary["methods"]
-            colors = method_colors(methods)
-            ax.axhline(summary["rms"], color=RMS_COLOR, linewidth=1.1)
             names = []
-            for position in range(len(methods)):
-                method = methods[position]
-                color = colors[position]
+            for lane in range(len(methods)):
+                method = methods[lane]
                 values = method["rmse"]
-                lowest = min(values)
-                best = values.index(lowest)
-                # How far under the lowest RMSE its number starts, in points.
-                gap = 5
                 if method["name"] == "Transport":
                     names.append("Transport")
-                    places = [position]
-                    ax.axhline(lowest, color=color, linewidth=0.8, alpha=0.55, zorder=1)
+                    draw_dots(ax, lane, values, [TRANSPORT_COLOR])
+                elif method["name"] == "TV-L1":
+                    names.append("TV-L1")
+                    colors = shades(OPTICAL_FLOW_LIGHT_COLOR, OPTICAL_FLOW_DARK_COLOR, len(values))
+                    draw_dots(ax, lane, values, colors)
                 else:
-                    name = method["name"]
-                    if "window_km" in method:
-                        name = f"Drift\n{method['window_km']:g} km"
-                    names.append(name)
-                    # The settings from left to right, a quarter of a place either side.
-                    step = 0.5 / max(len(values) - 1, 1)
-                    places = [position - 0.25 + step * k for k in range(len(values))]
-                    # A pale tile behind the method, from its lowest RMSE to its highest.
-                    # The number goes under the tile.
-                    margin = 0.035 * top
-                    gap = 9
-                    tile = Rectangle(
-                        (position - 0.38, lowest - margin),
-                        0.76,
-                        max(values) - lowest + 2 * margin,
-                        facecolor=color,
-                        alpha=0.14,
-                        linewidth=0,
-                        zorder=2,
-                    )
-                    ax.add_patch(tile)
-                    ax.plot(places, values, color=color, linewidth=1.0, zorder=3)
-                    ax.plot(
-                        places,
-                        values,
-                        "o",
-                        color=color,
-                        markersize=3.4,
-                        markerfacecolor="white",
-                        markeredgewidth=0.9,
-                        zorder=4,
-                    )
-                ax.plot(
-                    places[best],
-                    lowest,
-                    "o",
-                    color=color,
-                    markersize=5.6,
-                    markeredgecolor="white",
-                    markeredgewidth=0.8,
-                    zorder=5,
-                )
-                # A white outline keeps the number clear of a line that crosses it.
-                outline = matplotlib.patheffects.withStroke(linewidth=1.6, foreground="white")
-                ax.annotate(
-                    f"{lowest:.2f}",
-                    (places[best], lowest),
-                    xytext=(0, -gap),
-                    textcoords="offset points",
-                    ha="center",
-                    va="top",
-                    color=NUMBER_COLOR,
-                    fontsize=plot.STYLE["xtick.labelsize"] - 0.5,
-                    path_effects=[outline],
-                    zorder=6,
-                )
-            ax.set_xticks(range(len(methods)), names)
-            ax.tick_params(axis="x", length=0)
-            ax.set_xlim(-0.6, len(methods) - 0.4)
-            ax.set_ylim(0, top)
-            ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
+                    names.append(f"Drift, {method['window_km']:g} km")
+                    colors = shades(DRIFT_LIGHT_COLOR, DRIFT_DARK_COLOR, len(values))
+                    draw_dots(ax, lane, values, colors)
+            ax.set_yticks(range(len(methods)), names)
+            # The first lane is at the top.
+            ax.set_ylim(len(methods) - 0.5, -0.5)
+            ax.tick_params(axis="y", length=0)
+            ax.set_facecolor(BLOCK_COLOR)
+            ax.grid(color="white", linewidth=0.8)
             ax.set_axisbelow(True)
-            ax.spines[["top", "right"]].set_visible(False)
-            # The case's name, in bold as in the other figures.
-            ax.set_title(
-                f"Case {labels[col]}",
-                fontsize=plot.STYLE["font.size"],
-                fontweight="semibold",
+            ax.spines[["top", "right", "left"]].set_visible(False)
+            # Only the last block has the axis of the RMSE.
+            if row < n_cases - 1:
+                ax.spines["bottom"].set_visible(False)
+                ax.tick_params(axis="x", length=0)
+            ax.set_ylabel(
+                f"Case {labels[case]}",
+                rotation=0,
+                ha="right",
+                va="center",
+                fontweight="bold",
             )
-            if col == 0:
-                ax.set_ylabel(f"RMSE ({units})")
-        # One legend for every panel, below them: the two kinds of dot and the line.
-        handles = [
-            Line2D([], [], color=REFERENCE_COLOR, linestyle="", marker="o", markersize=5),
-            Line2D(
-                [],
-                [],
-                color=REFERENCE_COLOR,
-                linestyle="",
-                marker="o",
-                markersize=3.4,
-                markerfacecolor="white",
-            ),
-            Line2D([], [], color=RMS_COLOR, linewidth=1.1),
-        ]
-        names = [
-            "Lowest RMSE of a method",
-            "Its other settings, growing from left to right",
-            "RMS of the HRRR wind",
-        ]
-        fig.legend(
-            handles,
-            names,
-            frameon=False,
-            loc="outside lower center",
-            # The legend fills its first column first, so the two kinds of dot are one
-            # above the other, and the line is beside them.
-            ncols=2,
-            fontsize=plot.STYLE["xtick.labelsize"],
-        )
+            ax.annotate(
+                f"wind RMS\n{summary['rms']:.1f} {units}",
+                (1, 0.5),
+                xycoords="axes fraction",
+                xytext=(6, 0),
+                textcoords="offset points",
+                ha="left",
+                va="center",
+                color=NOTE_COLOR,
+                fontsize=plot.STYLE["xtick.labelsize"],
+            )
+        axes[-1, 0].set_xlim(left=0)
+        axes[-1, 0].set_xlabel(f"RMSE ({units})")
+        fig.align_ylabels()
+
+        # The legends. Every case has the same methods, in the same order: the transport
+        # model, TV-L1, then the windows of the drift model, which share their bandwidths.
+        methods = summaries[0]["methods"]
+        attachments = methods[1]["settings"]
+        colors = shades(OPTICAL_FLOW_LIGHT_COLOR, OPTICAL_FLOW_DARK_COLOR, len(attachments))
+        names = [f"{attachment:g}" for attachment in attachments]
+        draw_legend(fig, "TV-L1 penalty $\\lambda$", "outside lower left", colors, names)
+        if len(methods) > 2:
+            bandwidths = methods[2]["settings"]
+            colors = shades(DRIFT_LIGHT_COLOR, DRIFT_DARK_COLOR, len(bandwidths))
+            names = [f"{bandwidth:g} km" for bandwidth in bandwidths]
+            draw_legend(fig, "Drift bandwidth", "outside lower right", colors, names)
         plt.close(fig)
     return fig
 
@@ -314,6 +287,7 @@ def compare(with_drift):
 
         transport_rmse = shared.rmse(estimate.at(common), truth)
         print(f"{key}: Transport, RMSE {transport_rmse:.2f}", flush=True)
+        # The transport model, then TV-L1, then the windows of the drift model.
         methods = [{"name": "Transport", "settings": [], "rmse": [transport_rmse]}]
         methods.append(optical_flow_method(key, optical_flow_saved[key], later, truth))
         if with_drift:
