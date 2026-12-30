@@ -61,7 +61,7 @@ def fit():
     for case in settings.CASES:
         key = shared.case_key(case)
         scalar, wind = shared.load_case(case)
-        print(f"{key}: transport model", flush=True)
+        print("\nTransport model", flush=True)
         # `fit_transport` sets the seed, so a fit depends on no fit before it, and the two
         # fits of a case start from the same flow.
         time_lengthscale_hours = settings.MODEL["time_lengthscale_hours"]
@@ -69,7 +69,7 @@ def fit():
         fitted["key"] = key
         estimates[key] = estimate.values
         if settings.PURE:
-            print(f"{key}: pure transport model", flush=True)
+            print("Pure transport model", flush=True)
             pure_estimate, pure = fit_transport(scalar, wind, math.inf)
             # Its lengthscale of time is infinite, which a JSON file cannot hold.
             del pure["time_lengthscale_hours"]

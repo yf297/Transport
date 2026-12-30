@@ -43,9 +43,7 @@ def fit_scalar(
         {"params": time_parameters, "name": "time lengthscale", "lr": lr_time_lengthscale},
     ]
     optimizer = torch.optim.Adam(groups)
-    scheduler = torch.optim.lr_scheduler.PolynomialLR(optimizer,
-                                                      total_iters=max_steps,
-                                                      power=1)
+    scheduler = torch.optim.lr_scheduler.PolynomialLR(optimizer, total_iters=max_steps, power=1)
 
     for step in range(1, max_steps + 1):
         optimizer.zero_grad()
@@ -80,11 +78,10 @@ def _report_rates(optimizer):
 
 
 def _report_gp(gp, scalar):
-    """Print the parameters of the GP in the units of the data."""
+    """Print the lengthscale of time and the noise variance in the units of the data."""
     squared_units = None
     if scalar.units is not None:
         squared_units = f"({scalar.units})^2"
-    print(f"  Variance: {_quantity(gp.variance, squared_units)}")
     time = _quantity(gp.time_lengthscale, scalar.points.time_units)
     if scalar.points.time_units == "s":
         time = _quantity(gp.time_lengthscale / HOUR, "hours")

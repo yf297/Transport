@@ -64,11 +64,13 @@ def load_case(case):
     )
     n_times, n_y, n_x = scalar.points.grid
     n_points = len(scalar.values)
-    print(f"{name}: {n_points:,} data points, {n_times} times of {n_x} by {n_y}", flush=True)
     speed = wind.speed()
     rms = speed.rms()
     highest = speed.values.max().item()
-    print(f"{name}: wind RMS {rms:.2f}, maximum {highest:.2f} {wind.units}", flush=True)
+    print(name)
+    print(f"  Data points: {n_points:,} ({n_times} times of {n_x} by {n_y})")
+    print(f"  Wind RMS: {rms:.2f} {wind.units}")
+    print(f"  Wind maximum: {highest:.2f} {wind.units}", flush=True)
     return scalar, wind
 
 
