@@ -2,7 +2,7 @@
 
 import torch
 
-from ..units import HOUR, KM
+from ..units import HOUR
 from .gp import exact
 
 
@@ -18,10 +18,9 @@ def fit_scalar(
     log_every=5,
     device="cpu",
 ):
-    """Fit the flow, the warp and the covariance of `gp` to a scalar by maximum likelihood.
+    """Fit the flow and the covariance of `gp` to a scalar by maximum likelihood.
 
     The fit takes `max_steps` steps of Adam, and step 0 only reports the starting values.
-    The warp trains at the learning rate of the flow.
     Each step uses every point if `batch_size` is None, and otherwise `batch_size` points
     drawn at random over all times and positions. Every learning rate falls in a straight
     line to zero after the last step. The report, every `log_every` steps, compares the
@@ -32,10 +31,8 @@ def fit_scalar(
 
     gp.to(device)
     gp.train()
-    # The warp trains with the flow, at its learning rate.
-    flow_parameters = list(gp.flow.parameters()) + list(gp.warp.parameters())
     groups = [
-        {"params": flow_parameters, "name": "flow", "lr": lr_flow},
+        {"params": gp.flow.parameters(), "name": "flow", "lr": lr_flow},
         {"params": gp.covar_module.parameters(), "name": "covariance", "lr": lr_covariance},
         {"params": gp.likelihood.parameters(), "name": "noise", "lr": lr_noise},
     ]
@@ -83,12 +80,6 @@ def _report_gp(gp, scalar):
     if scalar.units is not None:
         squared_units = f"({scalar.units})^2"
     print(f"  Variance: {_quantity(gp.variance, squared_units)}")
-    length = gp.lengthscale
-    length_units = scalar.points.length_units
-    if length_units == "m":
-        length = length / KM
-        length_units = "km"
-    print(f"  Lengthscale in space: {_quantity(length, length_units)}")
     time = _quantity(gp.time_lengthscale, scalar.points.time_units)
     if scalar.points.time_units == "s":
         time = _quantity(gp.time_lengthscale / HOUR, "hours")

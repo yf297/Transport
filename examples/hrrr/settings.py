@@ -28,7 +28,7 @@ VARIABLE = "dewpoint"
 # the first image, in UTC, and `level` the pressure level, in mb. A case can also set its
 # own "side" in km. The paper names the cases A, B, C and so on, in the order of this list.
 CASES = [
-    {"place": "Carolina","center": (-82, 35), "date": "2024-09-18", "hour": 6, "level": 400},
+    {"place": "Carolina","center": (-82, 35), "date": "2024-09-18", "hour": 6, "level": 400}
 ]
 # Positions in CASES of the cases drawn in the figure of the cases. Every other figure
 # draws all cases. After a change here, run only `cases.py`.
@@ -39,10 +39,9 @@ FIGURE_CASES = list(range(len(CASES)))
 # After a change here, run `fit_transport.py` again.
 
 FLOW = {"hidden": 48, "depth": 4, "n_blocks": 4}
-# The sizes of the warp are set apart from those of the flow.
-WARP = {"hidden": 48, "depth": 4, "n_blocks": 4}
 MODEL = {
     "smoothness": 1.5,
+    # The lengthscale of space, which stays fixed.
     "lengthscale_km": 150,
     "time_lengthscale_hours": 12,
     # Starting noise variance, as a fraction of the variance.
@@ -54,9 +53,9 @@ PURE = False
 FIT = {
     # None fits all the points at every step. A number fits that many random points.
     "batch_size": None,
-    "max_steps": 400,
-    "lr_flow": 0.003,
-    "lr_covariance": 0.02,
+    "max_steps": 600,
+    "lr_flow": 0.002,
+    "lr_covariance": 0.01,
     "lr_noise": 0.01,
     "log_every": 100,
 }

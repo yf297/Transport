@@ -1,23 +1,20 @@
-"""The flow and the warp, neural networks that are invertible in position."""
+"""The flow, a neural network that is invertible in position, and its velocity."""
 
 import torch
 from torch import nn
 
 from ..samples import VelocitySample
 
-# The largest Lipschitz constant in position that a block's network may have. It must be
-# below 1 for the block to be invertible.
+# The largest Lipschitz constant in position that the network of a block may have. It must
+# be below 1 for the block to be invertible.
 _LIPSCHITZ_LIMIT = 0.95
 
 
 class NeuralFlow(nn.Module):
     """A flow of `n_blocks` residual blocks, each invertible in position.
 
-    The flow takes (t, x) to a, the position at time zero. A block moves x to
-    x + T f(T, x), where f is a tanh network with `depth` hidden layers of width `hidden`.
-    It is the identity at time zero. It is invertible because T is at most 1 and the last
-    layer of f is shrunk until the Lipschitz constant of f in x is at most
-    `_LIPSCHITZ_LIMIT`.
+    The flow takes (t, x) to a, a label that a parcel keeps as it moves. It passes x through
+    one `ResidualBlock` after another, each with `depth` hidden layers of width `hidden`.
 
     `forward` works in model units, and `velocity` in the units of the points.
     """
@@ -25,42 +22,34 @@ class NeuralFlow(nn.Module):
     def __init__(self, scaling, hidden=48, depth=4, n_blocks=5):
         super().__init__()
         self.scaling = scaling
-        self.blocks = _residual_blocks(3, hidden, depth, n_blocks)
-        with torch.no_grad():
-            for network in self.blocks:
-                # The features start nearly steady in time.
-                network[0].weight[:, 0] *= 0.1
+        blocks = []
+        for index in range(n_blocks):
+            blocks.append(ResidualBlock(hidden, depth))
+        self.blocks = nn.ModuleList(blocks)
 
     def forward(self, TXY):
-        """Return the positions at time zero `(N, 2)` of `TXY (N, 3)`."""
+        """Return the labels `(N, 2)` of `TXY (N, 3)`."""
         T = TXY[:, :1]
         XY = TXY[:, 1:]
-        for network in self.blocks:
-            bound = _lipschitz_bound(network, 1)
-            shrink = _LIPSCHITZ_LIMIT / bound.clamp(min=_LIPSCHITZ_LIMIT)
-            block_TXY = torch.cat((T, XY), dim=-1)
-            features = network[:-1](block_TXY)
-            last = network[-1]
-            # Only the weight shrinks, since the bias does not change the constant.
-            step = shrink * nn.functional.linear(features, last.weight) + last.bias
-            XY = XY + T * step
+        for block in self.blocks:
+            XY = block(T, XY)
         return XY
 
     def velocity(self, points):
         """Return the velocity at `points` as a sample in their units, by differentiating the flow.
 
-        A parcel keeps its position at time zero (a, b), so a_t + u a_x + v a_y = 0 and
+        A parcel keeps its label (a, b), so a_t + u a_x + v a_y = 0 and
         b_t + u b_x + v b_y = 0. The velocity (u, v) solves these two equations.
         """
         # The velocity is computed where the parameters are.
-        device = self.blocks[0][0].weight.device
+        device = self.blocks[0].time_bias.device
         TXY = self.scaling.to_model(points).to(device)
         TXY.requires_grad_(True)
-        position = self(TXY)
+        label = self(TXY)
         # Rows do not affect one another, so the gradient of a sum over rows holds the
         # gradient of every row, in the order (t, x, y).
-        grad_a = torch.autograd.grad(position[:, 0].sum(), TXY, retain_graph=True)[0]
-        grad_b = torch.autograd.grad(position[:, 1].sum(), TXY)[0]
+        grad_a = torch.autograd.grad(label[:, 0].sum(), TXY, retain_graph=True)[0]
+        grad_b = torch.autograd.grad(label[:, 1].sum(), TXY)[0]
         a_t = grad_a[:, 0]
         a_x = grad_a[:, 1]
         a_y = grad_a[:, 2]
@@ -76,61 +65,46 @@ class NeuralFlow(nn.Module):
         return VelocitySample(points, UV, points.velocity_units)
 
 
-class NeuralWarp(nn.Module):
-    """A warp of `n_blocks` residual blocks, each invertible.
+class ResidualBlock(nn.Module):
+    """A block that moves x to x + f(t, x), where f is a tanh network that starts near zero.
 
-    The warp takes a position to a position, and does not depend on time. A block moves x
-    to x + g(x), where g is a tanh network with `depth` hidden layers of width `hidden`. It
-    is invertible because the last layer of g is shrunk until the Lipschitz constant of g
-    is at most `_LIPSCHITZ_LIMIT`. The warp starts close to the identity. Positions are in
-    model units.
+    The first layer of f is W x + b + t c. The time enters only through c, `time_bias`, so
+    every weight matrix acts on position alone. The block is invertible in x because f is
+    shrunk until its Lipschitz constant in x is at most `_LIPSCHITZ_LIMIT`.
     """
 
-    def __init__(self, hidden=16, depth=2, n_blocks=2):
+    def __init__(self, hidden, depth):
         super().__init__()
-        self.blocks = _residual_blocks(2, hidden, depth, n_blocks)
-
-    def forward(self, XY):
-        """Return the warped positions `(N, 2)` of `XY (N, 2)`."""
-        for network in self.blocks:
-            bound = _lipschitz_bound(network, 0)
-            shrink = _LIPSCHITZ_LIMIT / bound.clamp(min=_LIPSCHITZ_LIMIT)
-            features = network[:-1](XY)
-            last = network[-1]
-            # Only the weight shrinks, since the bias does not change the constant.
-            step = shrink * nn.functional.linear(features, last.weight) + last.bias
-            XY = XY + step
-        return XY
-
-
-def _residual_blocks(n_inputs, hidden, depth, n_blocks):
-    """Return `n_blocks` networks from `n_inputs` numbers to a step in (x, y), each near zero."""
-    networks = []
-    for block in range(n_blocks):
+        self.first = nn.Linear(2, hidden)
+        # The features start nearly steady in time.
+        self.time_bias = nn.Parameter(torch.empty(hidden).uniform_(-0.05, 0.05))
         layers = []
-        width = n_inputs
-        for layer in range(depth):
-            layers.append(nn.Linear(width, hidden))
+        for layer in range(depth - 1):
             layers.append(nn.Tanh())
-            width = hidden
-        last = nn.Linear(width, 2)
+            layers.append(nn.Linear(hidden, hidden))
+        layers.append(nn.Tanh())
+        # A bias here would move every position by the same amount, which the kernel
+        # cannot see.
+        last = nn.Linear(hidden, 2, bias=False)
         nn.init.normal_(last.weight, std=1e-3)
-        nn.init.zeros_(last.bias)
         layers.append(last)
-        networks.append(nn.Sequential(*layers))
-    return nn.ModuleList(networks)
+        self.rest = nn.Sequential(*layers)
 
+    def forward(self, T, XY):
+        """Return the new positions `(N, 2)` of positions `XY (N, 2)` at times `T (N, 1)`."""
+        bound = self.lipschitz_bound()
+        shrink = _LIPSCHITZ_LIMIT / bound.clamp(min=_LIPSCHITZ_LIMIT)
+        features = self.first(XY) + T * self.time_bias
+        return XY + shrink * self.rest(features)
 
-def _lipschitz_bound(network, n_times):
-    """Return a bound on the Lipschitz constant in position of one block's network.
+    def lipschitz_bound(self):
+        """Return a bound on the Lipschitz constant in position of the network.
 
-    It is the product of the largest singular values of the weights, since tanh is never
-    steeper than 1. The first `n_times` inputs of the network are times: 1 for the flow
-    and 0 for the warp.
-    """
-    # The columns of the first layer that take a time do not act on position.
-    bound = torch.linalg.matrix_norm(network[0].weight[:, n_times:], ord=2)
-    for module in network[1:]:
-        if isinstance(module, nn.Linear):
-            bound = bound * torch.linalg.matrix_norm(module.weight, ord=2)
-    return bound
+        It is the product of the largest singular values of the weights, since tanh is
+        never steeper than 1. The time is in none of the weights.
+        """
+        bound = torch.linalg.matrix_norm(self.first.weight, ord=2)
+        for module in self.rest:
+            if isinstance(module, nn.Linear):
+                bound = bound * torch.linalg.matrix_norm(module.weight, ord=2)
+        return bound

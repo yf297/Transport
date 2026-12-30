@@ -8,21 +8,19 @@ from torch import nn
 
 
 class TransportGP(gpytorch.models.ExactGP):
-    """GP of a scalar whose covariance is a `TransportKernel` on the warped output of the flow.
+    """GP of a scalar whose covariance is a `TransportKernel` on the flow's output.
 
-    The flow takes (t, x) to a, the position at time zero, and the warp takes a to w(a).
-    The covariance is the variance times the kernel at (t, w(a)), plus independent noise at
-    every point.
+    The flow takes (t, x) to a, a label that a parcel keeps as it moves. The covariance is
+    the variance times the kernel at (t, a), plus independent noise at every point.
 
-    The arguments are in the units of the data. `smoothness` (0.5, 1.5 or 2.5) and `mean`
-    stay fixed. The others are starting values that the fit trains, and the properties
-    return their current values. `lengthscale` is the lengthscale of space.
+    The arguments are in the units of the data. `smoothness` (0.5, 1.5 or 2.5), `mean` and
+    `lengthscale`, the lengthscale of space, stay fixed. The others are starting values
+    that the fit trains, and the properties return their current values.
     """
 
     def __init__(
         self,
         flow,
-        warp,
         smoothness,
         mean,
         variance,
@@ -33,7 +31,6 @@ class TransportGP(gpytorch.models.ExactGP):
         likelihood = gpytorch.likelihoods.GaussianLikelihood()
         super().__init__(None, None, likelihood)
         self.flow = flow
-        self.warp = warp
         self.mean = mean
         # The kernel sees the scalar with mean 0 and starting variance 1.
         self.spread = math.sqrt(variance)
@@ -55,12 +52,6 @@ class TransportGP(gpytorch.models.ExactGP):
         return self.covar_module.outputscale.item() * self.spread**2
 
     @property
-    def lengthscale(self):
-        """The lengthscale of space, in the length units of the points."""
-        kernel = self.covar_module.base_kernel
-        return kernel.log_space_lengthscale.exp().item() * self.flow.scaling.length_scale
-
-    @property
     def time_lengthscale(self):
         """The lengthscale of time, in the time units of the points."""
         kernel = self.covar_module.base_kernel
@@ -77,11 +68,9 @@ class TransportGP(gpytorch.models.ExactGP):
 
     def forward(self, TXY):
         """Return the prior distribution of the standardized scalar at `TXY (N, 3)`."""
-        position = self.flow(TXY)
-        warped = self.warp(position)
-        # The kernel is at (t, w(a)): the time of each point, and its warped position at
-        # time zero.
-        lagrangian = torch.cat((TXY[:, :1], warped), dim=-1)
+        label = self.flow(TXY)
+        # The kernel is at (t, a): the time of each point, and its label.
+        lagrangian = torch.cat((TXY[:, :1], label), dim=-1)
         mean = self.mean_module(lagrangian)
         # GPyTorch only computes this covariance once the noise is added to it.
         covariance = self.covar_module(lagrangian)
@@ -96,21 +85,21 @@ class TransportGP(gpytorch.models.ExactGP):
 
 
 class TransportKernel(gpytorch.kernels.Kernel):
-    """Matérn kernel at points (t, w(a)), with variance 1.
+    """Matérn kernel at points (t, a), with variance 1.
 
     The squared distance of a pair is its squared time gap over the squared lengthscale of
     time, plus its squared gap in position over the squared lengthscale of space. The
     kernel is the Matérn correlation at that distance.
 
-    `log_space_lengthscale` and `log_time_lengthscale` are the logarithms of the two
-    lengthscales, which start at `lengthscale` and `time_lengthscale`. Both are in model
-    units.
+    `lengthscale`, the lengthscale of space, stays fixed. `log_time_lengthscale` is the
+    logarithm of the lengthscale of time, which starts at `time_lengthscale` and is
+    trained. Both lengthscales are in model units.
     """
 
     def __init__(self, smoothness, lengthscale, time_lengthscale):
         super().__init__()
         self.smoothness = smoothness
-        self.log_space_lengthscale = nn.Parameter(torch.tensor(math.log(lengthscale)))
+        self.space_lengthscale = lengthscale
         self.log_time_lengthscale = nn.Parameter(torch.tensor(math.log(time_lengthscale)))
 
     def forward(self, x1, x2, diag=False, **params):
@@ -124,12 +113,12 @@ class TransportKernel(gpytorch.kernels.Kernel):
             x1 = x1[:, None, :]
             x2 = x2[None, :, :]
         gap_t, gap_x, gap_y = (x1 - x2).unbind(dim=-1)
-        # A gap is multiplied by exp(-log lengthscale), which is dividing it by the
+        # The time gap is multiplied by exp(-log lengthscale), which is dividing it by the
         # lengthscale. Written this way, the gradient stays finite when the lengthscale of
         # time is infinite.
         scaled_t = gap_t * torch.exp(-self.log_time_lengthscale)
-        scaled_x = gap_x * torch.exp(-self.log_space_lengthscale)
-        scaled_y = gap_y * torch.exp(-self.log_space_lengthscale)
+        scaled_x = gap_x / self.space_lengthscale
+        scaled_y = gap_y / self.space_lengthscale
         squared = scaled_t.square() + scaled_x.square() + scaled_y.square()
         # The floor keeps the gradient of the square root finite on the diagonal.
         distance = squared.clamp_min(1e-12).sqrt()
