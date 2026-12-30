@@ -11,7 +11,8 @@ class TransportGP(gpytorch.models.ExactGP):
     """GP of a scalar whose covariance is a `TransportKernel` on the flow's output.
 
     The flow takes (t, x) to a, a label that a parcel keeps as it moves. The covariance is
-    the variance times the kernel at (t, a), plus independent noise at every point.
+    the variance times the kernel at (t, a), plus independent noise at every point. With a
+    warp w, the kernel is at (t, w(a)) instead. `warp` is None for a model with no warp.
 
     The arguments are in the units of the data. `smoothness` (0.5, 1.5 or 2.5), `mean` and
     `lengthscale`, the lengthscale of space, stay fixed. The others are starting values
@@ -21,6 +22,7 @@ class TransportGP(gpytorch.models.ExactGP):
     def __init__(
         self,
         flow,
+        warp,
         smoothness,
         mean,
         variance,
@@ -31,6 +33,7 @@ class TransportGP(gpytorch.models.ExactGP):
         likelihood = gpytorch.likelihoods.GaussianLikelihood()
         super().__init__(None, None, likelihood)
         self.flow = flow
+        self.warp = warp
         self.mean = mean
         # The kernel sees the scalar with mean 0 and starting variance 1.
         self.spread = math.sqrt(variance)
@@ -69,7 +72,9 @@ class TransportGP(gpytorch.models.ExactGP):
     def forward(self, TXY):
         """Return the prior distribution of the standardized scalar at `TXY (N, 3)`."""
         label = self.flow(TXY)
-        # The kernel is at (t, a): the time of each point, and its label.
+        if self.warp is not None:
+            label = self.warp(label)
+        # The kernel is at the time of each point and its label, warped if there is a warp.
         lagrangian = torch.cat((TXY[:, :1], label), dim=-1)
         mean = self.mean_module(lagrangian)
         # GPyTorch only computes this covariance once the noise is added to it.

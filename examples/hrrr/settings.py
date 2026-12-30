@@ -38,7 +38,10 @@ FIGURE_CASES = list(range(len(CASES)))
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `fit_transport.py` again.
 
-FLOW = {"hidden": 96, "depth": 6, "n_blocks": 8}
+FLOW = {"hidden": 96, "depth": 4, "n_blocks": 4}
+# Whether the model has a warp, and the sizes of the warp if it has one.
+USE_WARP = True
+WARP = {"hidden": 48, "depth": 2, "n_blocks": 2}
 MODEL = {
     "smoothness": 1.5,
     # The lengthscale of space, which stays fixed.

@@ -59,9 +59,9 @@ The package is in `transport`.
 | --- | --- |
 | `samples.py` | `Points` (rows of t, x, y) and the values measured there: `ScalarSample`, `VelocitySample`. |
 | `scaling.py` | `Scaling`, the conversion from the data's units to the model's units. |
-| `model/neural.py` | `NeuralFlow`: the flow, a chain of `ResidualBlock`s that are each invertible in position, and its velocity, by differentiating it. |
+| `model/neural.py` | `NeuralFlow`: the flow, a chain of `ResidualBlock`s that are each invertible in position, and its velocity, by differentiating it. `NeuralWarp`: an optional deformation of the labels, the same at every time. |
 | `model/gp.py` | `TransportGP`, the Gaussian process over the flow's output, and `TransportKernel`, its Matérn kernel in time and label. The lengthscale of space stays fixed, and that of time is trained. |
-| `model/fit.py` | `fit_scalar`, which fits the flow, the variance, the lengthscale of time and the noise to a scalar. |
+| `model/fit.py` | `fit_scalar`, which fits the flow, the warp if there is one, the variance, the lengthscale of time and the noise to a scalar. |
 | `baselines/drift.py`, `baselines/optical_flow.py` | The baselines: one constant velocity per small window, and TV-L1 optical flow. |
 | `loaders/hrrr.py`, `loaders/goes.py` | Loaders that download data and return samples. |
 | `plot.py` | `draw_scalar`, `draw_scalar_bands` and `draw_velocity`, which draw one panel of a figure at one time, `draw_velocity_over`, which draws arrows over a scalar, and the key of the arrows. |

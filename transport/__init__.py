@@ -6,7 +6,7 @@ from .baselines.optical_flow import OpticalFlow
 from .loaders import goes, hrrr
 from .model.fit import fit_scalar
 from .model.gp import TransportGP
-from .model.neural import NeuralFlow
+from .model.neural import NeuralFlow, NeuralWarp
 from .samples import Points, ScalarSample, VelocitySample
 from .scaling import Scaling
 from .units import HOUR, KM

@@ -109,6 +109,10 @@ def transport_settings():
     """Return the settings a fit of the transport model is made with."""
     chosen = data_settings()
     chosen["FLOW"] = settings.FLOW
+    # Without a warp, its sizes do not matter to the fit.
+    chosen["WARP"] = None
+    if settings.USE_WARP:
+        chosen["WARP"] = settings.WARP
     chosen["MODEL"] = settings.MODEL
     chosen["FIT"] = settings.FIT
     chosen["PURE"] = settings.PURE
