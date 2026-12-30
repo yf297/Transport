@@ -12,15 +12,15 @@ from .units import KM
 # The size of one panel with its labels, in inches.
 PANEL_WIDTH = 2.1
 PANEL_HEIGHT = 1.9
-# The font sizes in points. A figure is made inside `matplotlib.rc_context(STYLE)`.
+# A figure is made inside `matplotlib.rc_context(STYLE)`. The font sizes are in points.
 STYLE = {
-    # The dots per inch of an image inside a saved figure, such as a scalar.
+    # The resolution of an image inside a saved figure.
     "figure.dpi": 300,
     "font.size": 7.5,
     "xtick.labelsize": 6.5,
     "ytick.labelsize": 6.5,
 }
-# Every panel draws over the same slate map.
+# The colors and line widths of the map under every panel.
 _MAP = {
     "sea": "#3f5172",
     "land": "#2f3b52",
@@ -28,26 +28,20 @@ _MAP = {
     "coast_width": 0.55,
     "state_width": 0.35,
 }
-# The arrows of a reference velocity are bright cyan.
+# The color of the arrows of a reference velocity.
 ARROW_COLOR = "#22d3ee"
 # The width of an arrow's shaft, as a fraction of the panel's width.
 _ARROW_WIDTH = 0.0051
-# An arrow's length is proportional to its speed. In every panel, an arrow at this speed,
-# in the units of the velocity, is this fraction of the panel's width long.
+# An arrow at this speed is this fraction of the panel's width long.
 _ARROW_SPEED = 20.0
 _ARROW_LENGTH = 0.12
-# A velocity panel draws arrows at this many of its points, picked at random.
+# The number of arrows in a velocity panel.
 _N_ARROWS = 200
-# The arrows are spread out: no two are closer than this fraction of the spacing that as
-# many arrows would have on an even lattice over the panel. At 0 the pick is plain random.
-# Much above 0.7 there is no room for all the arrows, and a panel draws fewer.
+# The least distance between arrows, as a fraction of their spacing on an even lattice.
 _ARROW_SPACING = 0.7
-# A title starts this far above its panel, as a fraction of the panel's height.
+# The height of a panel's title, as a fraction of the panel's height.
 _TITLE_HEIGHT = 1.03
-# Scalar panels draw an image, from black through purple and orange to a pale yellow.
 _SCALAR_CMAP = matplotlib.colormaps["magma"]
-# Wider regions drop their state lines, which would crowd the arrows.
-_STATES_MAX_SIDE = 2500 * KM
 
 
 def map_extent(sample):
@@ -61,7 +55,7 @@ def map_extent(sample):
 def color_scale(scalar):
     """Return the color scale of a scalar, over all but the most extreme 1% of its values."""
     values = scalar.values.numpy()
-    low, high = np.percentile(values[np.isfinite(values)], (0.5, 99.5))
+    low, high = np.nanpercentile(values, (0.5, 99.5))
     norm = matplotlib.colors.Normalize(low, high)
     return matplotlib.cm.ScalarMappable(norm=norm, cmap=_SCALAR_CMAP)
 
@@ -73,7 +67,13 @@ def draw_scalar(ax, scalar, time, extent, scale):
     scale, as `color_scale` returns it.
     """
     _panel(ax, scalar.points, time, extent)
-    x, y, image = _image(scalar, time)
+    XY, values = _frame(scalar, time)
+    # A frame is n_y rows of n_x points, with x varying fastest.
+    n_y = scalar.points.grid[1]
+    n_x = scalar.points.grid[2]
+    x = XY[:n_x, 0]
+    y = XY[::n_x, 1]
+    image = values.reshape(n_y, n_x)
     # Called on the plain Matplotlib axes, so that Cartopy does not transform the image.
     return matplotlib.axes.Axes.pcolormesh(
         ax,
@@ -92,10 +92,9 @@ def draw_scalar(ax, scalar, time, extent, scale):
 def draw_velocity(ax, velocity, time, extent, color):
     """Draw a velocity at `time` as arrows on a map, under the time, and return them.
 
-    The arrows are at `_N_ARROWS` of the points, picked at random but spread out. The pick
-    depends only on the points, so two velocities at the same points get their arrows at
-    the same places. An arrow's length is proportional to its speed, and a speed has the same
-    length in every panel. `extent` is the region of the map, as `map_extent` returns it.
+    The arrows are at `_N_ARROWS` of the points, the same ones for any velocity at those
+    points. A speed has the same length in every panel. `extent` is the region of the map,
+    as `map_extent` returns it.
     """
     _panel(ax, velocity.points, time, extent)
     XY, UV = _frame(velocity, time)
@@ -120,8 +119,7 @@ def draw_velocity(ax, velocity, time, extent, color):
         headwidth=3.6,
         headlength=4.2,
         headaxislength=3.8,
-        # An arrow shorter than this many heads shrinks as a whole, so that it keeps a
-        # shaft as long as its head and a slow wind is not drawn as a head alone.
+        # A slow wind keeps a shaft, and is not drawn as a head alone.
         minshaft=2.2,
         zorder=3,
     )
@@ -130,9 +128,8 @@ def draw_velocity(ax, velocity, time, extent, color):
 def _spread(ax, XY, count):
     """Return the rows of up to `count` of the points `XY`, picked at random but spread out.
 
-    The points are taken in a random order, and a point is kept when it is no closer than
-    a least distance to every point kept before it. The least distance is `_ARROW_SPACING`
-    of the spacing that `count` points would have on an even lattice over the panel.
+    A point is kept when it is at least `_ARROW_SPACING` of the lattice spacing of `count`
+    points from every point kept before it.
     """
     left, right = ax.get_xlim()
     bottom, top = ax.get_ylim()
@@ -166,17 +163,15 @@ def draw_key(ax, arrows, units):
 
 
 def _panel(ax, points, time, extent):
-    """Draw the map of a panel, and the time above its left."""
-    _map(ax, points.proj, extent)
-    ax.text(0, _TITLE_HEIGHT, points.time_label(time), transform=ax.transAxes)
+    """Set the region and labels of a panel, write the time above it, and draw the map.
 
-
-def _map(ax, proj, extent):
-    """Set the region and labels of a panel, and draw the map when there is a projection."""
+    The map is drawn when the points have a projection.
+    """
     left, right, bottom, top = extent
     ax.set(xlim=(left, right), ylim=(bottom, top), aspect="equal")
     ax.set_facecolor(_MAP["sea"])
-    if proj is None:
+    ax.text(0, _TITLE_HEIGHT, points.time_label(time), transform=ax.transAxes)
+    if points.proj is None:
         ax.set(xlabel="x", ylabel="y")
         ax.locator_params(nbins=5)
         return
@@ -184,27 +179,22 @@ def _map(ax, proj, extent):
     ax.set(xlabel="x (km)", ylabel="y (km)")
     land = cartopy.feature.LAND.with_scale("50m")
     ax.add_feature(land, facecolor=_MAP["land"], zorder=0.5)
-    # Natural Earth counts lakes as land, so they are filled like the sea.
-    lakes = cartopy.feature.LAKES.with_scale("50m")
-    ax.add_feature(lakes, facecolor=_MAP["sea"], zorder=0.6)
     coastline = cartopy.feature.COASTLINE.with_scale("50m")
-    for shore in (coastline, lakes):
-        ax.add_feature(
-            shore,
-            facecolor="none",
-            edgecolor=_MAP["border"],
-            linewidth=_MAP["coast_width"],
-            zorder=1.5,
-        )
-    if max(right - left, top - bottom) <= _STATES_MAX_SIDE:
-        states = cartopy.feature.STATES.with_scale("50m")
-        ax.add_feature(
-            states,
-            facecolor="none",
-            edgecolor=_MAP["border"],
-            linewidth=_MAP["state_width"],
-            zorder=1.5,
-        )
+    ax.add_feature(
+        coastline,
+        facecolor="none",
+        edgecolor=_MAP["border"],
+        linewidth=_MAP["coast_width"],
+        zorder=1.5,
+    )
+    states = cartopy.feature.STATES.with_scale("50m")
+    ax.add_feature(
+        states,
+        facecolor="none",
+        edgecolor=_MAP["border"],
+        linewidth=_MAP["state_width"],
+        zorder=1.5,
+    )
 
     # The labels measure distance from the lower-left corner.
     for axis, start, stop in ((ax.xaxis, left, right), (ax.yaxis, bottom, top)):
@@ -215,19 +205,6 @@ def _map(ax, proj, extent):
         axis.set_visible(True)
         axis.set_ticks(start + offsets)
         axis.set_ticklabels([f"{offset / KM:g}" for offset in offsets])
-
-
-def _image(scalar, time):
-    """Return x `(n_x,)`, y `(n_y,)` and the values `(n_y, n_x)` of a gridded scalar at `time`."""
-    grid = scalar.points.grid
-    XY, values = _frame(scalar, time)
-    n_y = grid[1]
-    n_x = grid[2]
-    # A frame is n_y rows of n_x points, with x varying fastest.
-    x = XY[:n_x, 0]
-    y = XY[::n_x, 1]
-    image = values.reshape(n_y, n_x)
-    return x, y, image
 
 
 def _frame(sample, time):
