@@ -10,9 +10,9 @@ from torch import nn
 class TransportGP(gpytorch.models.ExactGP):
     """GP of a scalar whose covariance is a `TransportKernel` on the flow's output.
 
-    The flow takes (t, x) to a, a label that a parcel keeps as it moves. The covariance is
-    the variance times the kernel at (t, a), plus independent noise at every point. With a
-    warp w, the kernel is at (t, w(a)) instead. `warp` is None for a model with no warp.
+    The flow takes (t, x) to a, a label that a parcel keeps as it moves, and the warp takes
+    a to w(a). The covariance is the variance times the kernel at (t, w(a)), plus
+    independent noise at every point.
 
     The arguments are in the units of the data. `smoothness` (0.5, 1.5 or 2.5), `mean` and
     `lengthscale`, the lengthscale of space, stay fixed. The others are starting values
@@ -72,10 +72,9 @@ class TransportGP(gpytorch.models.ExactGP):
     def forward(self, TXY):
         """Return the prior distribution of the standardized scalar at `TXY (N, 3)`."""
         label = self.flow(TXY)
-        if self.warp is not None:
-            label = self.warp(label)
-        # The kernel is at the time of each point and its label, warped if there is a warp.
-        lagrangian = torch.cat((TXY[:, :1], label), dim=-1)
+        warped = self.warp(label)
+        # The kernel is at (t, w(a)): the time of each point, and its warped label.
+        lagrangian = torch.cat((TXY[:, :1], warped), dim=-1)
         mean = self.mean_module(lagrangian)
         # GPyTorch only computes this covariance once the noise is added to it.
         covariance = self.covar_module(lagrangian)
@@ -90,7 +89,7 @@ class TransportGP(gpytorch.models.ExactGP):
 
 
 class TransportKernel(gpytorch.kernels.Kernel):
-    """Matérn kernel at points (t, a), with variance 1.
+    """Matérn kernel at points (t, w(a)), with variance 1.
 
     The squared distance of a pair is its squared time gap over the squared lengthscale of
     time, plus its squared gap in position over the squared lengthscale of space. The

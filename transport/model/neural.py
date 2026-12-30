@@ -63,17 +63,19 @@ class NeuralFlow(nn.Module):
 
 
 class ResidualBlock(nn.Module):
-    """A block that moves x to x + f(t, x), where f is a tanh network that starts near zero.
+    """A block that moves x to x + t g(t, x), which leaves x in place at time zero.
 
-    The first layer of f is W x + b + t c. The time enters only through c, `time_bias`, so
-    every weight matrix acts on position alone. The block is invertible in x because f is
-    shrunk until its Lipschitz constant in x is at most `_LIPSCHITZ_LIMIT`.
+    g is a tanh network that starts near zero, plus the bias of its last layer, which moves
+    every position at the same rate, as a uniform wind does. The first layer of the network
+    is W x + b + t c. The time enters only through c, `time_bias`, so every weight matrix
+    acts on position alone. The block is invertible in x for times from 0 to 1, because the
+    network is shrunk until its Lipschitz constant in x is at most `_LIPSCHITZ_LIMIT`.
     """
 
     def __init__(self, hidden, depth):
         super().__init__()
         self.first = nn.Linear(2, hidden)
-        # The features start nearly steady in time.
+        # The features start steady in time.
         self.time_bias = nn.Parameter(torch.zeros(hidden))
         layers = []
         for layer in range(depth - 1):

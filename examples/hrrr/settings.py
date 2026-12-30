@@ -39,8 +39,7 @@ FIGURE_CASES = list(range(len(CASES)))
 # After a change here, run `fit_transport.py` again.
 
 FLOW = {"hidden": 96, "depth": 4, "n_blocks": 4}
-# Whether the model has a warp, and the sizes of the warp if it has one.
-USE_WARP = True
+# The sizes of the warp are set apart from those of the flow.
 WARP = {"hidden": 48, "depth": 2, "n_blocks": 2}
 MODEL = {
     "smoothness": 1.5,

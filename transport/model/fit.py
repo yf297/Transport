@@ -18,10 +18,10 @@ def fit_scalar(
     log_every=5,
     device="cpu",
 ):
-    """Fit the flow and the covariance of `gp` to a scalar by maximum likelihood.
+    """Fit the flow, the warp and the covariance of `gp` to a scalar by maximum likelihood.
 
     The fit takes `max_steps` steps of Adam, and step 0 only reports the starting values.
-    The warp, if `gp` has one, trains at the learning rate of the flow.
+    The warp trains at the learning rate of the flow.
     Each step uses every point if `batch_size` is None, and otherwise `batch_size` points
     drawn at random over all times and positions. Every learning rate falls in a straight
     line to zero after the last step. The report, every `log_every` steps, compares the
@@ -32,9 +32,7 @@ def fit_scalar(
 
     gp.to(device)
     gp.train()
-    flow_parameters = list(gp.flow.parameters())
-    if gp.warp is not None:
-        flow_parameters = flow_parameters + list(gp.warp.parameters())
+    flow_parameters = list(gp.flow.parameters()) + list(gp.warp.parameters())
     groups = [
         {"params": flow_parameters, "name": "flow", "lr": lr_flow},
         {"params": gp.covar_module.parameters(), "name": "covariance", "lr": lr_covariance},
