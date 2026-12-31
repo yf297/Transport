@@ -47,9 +47,20 @@ The warp as it was until 2026-12-31: residual blocks shrunk until their Lipschit
 is below 1, like the blocks of the flow. Replaced by affine couplings and twists.
 
 - `residual_warp.py` holds `NeuralWarp` and `WarpBlock` as they were in
-  `transport/model/neural.py`. The shrinking helpers they call stayed there, since the
-  flow's `ResidualBlock` uses them.
+  `transport/model/neural.py`. The shrinking helpers they call are in `flow/`.
 
 To bring it back, put the two classes back in `transport/model/neural.py` in place of the
-present `NeuralWarp`, `WarpBlock`, `AffineCoupling` and `Twist`, and remove the constants
-`_MAX_LOG_SCALE`, `_TWIST_CENTER_RANGE` and `_TWIST_WIDTH`.
+present `NeuralWarp`, `WarpBlock`, `AffineCoupling` and `Twist`, with the shrinking
+helpers from `flow/residual_flow.py`.
+
+## flow
+
+The blocks of the flow until 2026-12-31: residual blocks x + t g(t, x), shrunk until the
+Lipschitz constant of g is below 1. Replaced by affine couplings and twists with time.
+
+- `residual_flow.py` holds `ResidualBlock` and the shrinking helpers `_shrink_factor`,
+  `_spectral_norm` and `_start_directions` with their constants, as they were in
+  `transport/model/neural.py`.
+
+To bring it back, put them in `transport/model/neural.py` in place of `FlowBlock`,
+`FlowCoupling` and `FlowTwist`, and have `NeuralFlow` build `ResidualBlock(hidden, depth)`.

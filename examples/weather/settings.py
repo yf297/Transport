@@ -51,8 +51,8 @@ FIGURE_CASES = list(range(len(CASES)))
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `fit_transport.py`.
 
-FLOW = {"hidden": 96, "depth": 4, "n_blocks": 6}
-WARP = {"hidden": 48, "depth": 2, "n_blocks": 2}
+FLOW = {"hidden": 16, "depth": 2, "n_blocks": 6}
+WARP = {"hidden": 8, "depth": 1, "n_blocks": 4}
 SCALE = {"hidden": 32, "depth": 1}
 MODEL = {
     "smoothness": 1.5,
@@ -66,9 +66,6 @@ FIT = {
     # Points drawn at every step, shared equally among the images, at positions drawn
     # afresh in each. None fits all the points at every step.
     "batch_size": 6500,
-    # Steps on the first image alone, for the warp, the scale and the noise, before the
-    # steps of the full fit.
-    "spatial_steps": 0,
     "steps": 600,
     "lr_flow": 0.005,
     "lr_space": 0.002,

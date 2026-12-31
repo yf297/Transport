@@ -1,14 +1,12 @@
 """The warp of the transport model until 2026-12-31: residual blocks shrunk to be invertible.
 
 These classes were `NeuralWarp` and `WarpBlock` in `transport/model/neural.py`. They used
-`_shrink_factor`, `_start_directions` and `_LIPSCHITZ_LIMIT` from that module, which the
-flow's `ResidualBlock` still uses, so those stay there and the imports here do not resolve.
+`_shrink_factor`, `_start_directions` and `_LIPSCHITZ_LIMIT` from that module, which are
+now in `scratch/flow/residual_flow.py` with the flow's `ResidualBlock`.
 """
 
 import torch
 from torch import nn
-
-from transport.model.neural import _LIPSCHITZ_LIMIT, _shrink_factor, _start_directions  # noqa: F401
 
 
 class NeuralWarp(nn.Module):
