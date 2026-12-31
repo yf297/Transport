@@ -1,5 +1,7 @@
 """Neural networks of the transport model: the flow, the warp of its labels, and the scale."""
 
+import math
+
 import torch
 from torch import nn
 
@@ -14,6 +16,13 @@ _CHUNK = 100000
 # made, and that refine it each time the block is used.
 _START_ITERATIONS = 200
 _ITERATIONS = 1
+# The log of a coupling's scale stays within this, so no coupling stretches or squeezes
+# a coordinate by more than its exponential.
+_MAX_LOG_SCALE = 0.5
+# A twist starts with its center drawn uniformly within this of the origin, in model
+# units, and with this width.
+_TWIST_CENTER_RANGE = 0.75
+_TWIST_WIDTH = 0.5
 
 
 def _shrink_factor(block):
@@ -164,12 +173,12 @@ class ResidualBlock(nn.Module):
 class NeuralWarp(nn.Module):
     """A warp of `n_blocks` blocks that deforms the labels of the flow, the same at every time.
 
-    It passes a label through one `WarpBlock` after another, each with `depth` hidden layers
-    of width `hidden`. `depth` is at least 1. It starts near the identity, and does not
-    change the velocity of the flow.
+    Each block is two affine couplings, one for each coordinate, and a twist. The networks
+    of the couplings have `depth` hidden layers of width `hidden`. The warp starts near the
+    identity, and does not change the velocity of the flow.
     """
 
-    def __init__(self, hidden=16, depth=2, n_blocks=2):
+    def __init__(self, hidden=4, depth=1, n_blocks=2):
         super().__init__()
         blocks = []
         for index in range(n_blocks):
@@ -184,30 +193,86 @@ class NeuralWarp(nn.Module):
 
 
 class WarpBlock(nn.Module):
-    """A block that moves x to x + g(x), where g is a tanh network that starts near zero.
-
-    The block is invertible because g is shrunk until its Lipschitz constant is at most
-    `_LIPSCHITZ_LIMIT`.
-    """
+    """An invertible block: a coupling that moves x, a coupling that moves y, then a twist."""
 
     def __init__(self, hidden, depth):
         super().__init__()
+        self.coupling_x = AffineCoupling(hidden, depth, moved=0)
+        self.coupling_y = AffineCoupling(hidden, depth, moved=1)
+        self.twist = Twist()
+
+    def forward(self, XY):
+        """Return the new positions `(N, 2)` of positions `XY (N, 2)`."""
+        XY = self.coupling_x(XY)
+        XY = self.coupling_y(XY)
+        XY = self.twist(XY)
+        return XY
+
+
+class AffineCoupling(nn.Module):
+    """A coupling that scales and shifts one coordinate by a tanh network of the other.
+
+    `moved` is the coordinate that changes, 0 for x and 1 for y. The network gives the log
+    of the scale, kept within `_MAX_LOG_SCALE` by a tanh, and the shift. It starts near
+    zero, so the coupling starts near the identity. The coupling is invertible because the
+    scale is positive and the other coordinate does not change.
+    """
+
+    def __init__(self, hidden, depth, moved):
+        super().__init__()
+        self.moved = moved
+        self.fixed = 1 - moved
         layers = []
-        width = 2
+        width = 1
         for layer in range(depth):
             layers.append(nn.Linear(width, hidden))
             layers.append(nn.Tanh())
             width = hidden
-        last = nn.Linear(hidden, 2, bias=False)
+        last = nn.Linear(width, 2, bias=False)
         nn.init.normal_(last.weight, std=1e-3)
         layers.append(last)
         self.network = nn.Sequential(*layers)
-        _start_directions(self)
 
     def forward(self, XY):
         """Return the new positions `(N, 2)` of positions `XY (N, 2)`."""
-        shrink = _shrink_factor(self)
-        return XY + shrink * self.network(XY)
+        fixed = XY[:, self.fixed]
+        output = self.network(fixed[:, None])
+        log_scale = _MAX_LOG_SCALE * torch.tanh(output[:, 0])
+        shift = output[:, 1]
+        moved = XY[:, self.moved] * torch.exp(log_scale) + shift
+        if self.moved == 0:
+            return torch.stack((moved, fixed), dim=-1)
+        return torch.stack((fixed, moved), dim=-1)
+
+
+class Twist(nn.Module):
+    """A rotation about a center, by an angle that fades with the distance from it.
+
+    The angle is `angle` at the center, times a Gaussian of the distance with width
+    `exp(log_width)`. The center, the width and the angle are trained. The twist starts
+    near the identity, and is invertible and area preserving.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.center = nn.Parameter(torch.empty(2))
+        nn.init.uniform_(self.center, -_TWIST_CENTER_RANGE, _TWIST_CENTER_RANGE)
+        self.log_width = nn.Parameter(torch.tensor(math.log(_TWIST_WIDTH)))
+        self.angle = nn.Parameter(torch.empty(()))
+        nn.init.normal_(self.angle, std=1e-3)
+
+    def forward(self, XY):
+        """Return the new positions `(N, 2)` of positions `XY (N, 2)`."""
+        offset = XY - self.center
+        squared_distance = offset.square().sum(dim=-1)
+        width = torch.exp(self.log_width)
+        theta = self.angle * torch.exp(-0.5 * squared_distance / width.square())
+        cos = torch.cos(theta)
+        sin = torch.sin(theta)
+        x = offset[:, 0]
+        y = offset[:, 1]
+        rotated = torch.stack((cos * x - sin * y, sin * x + cos * y), dim=-1)
+        return self.center + rotated
 
 
 class NeuralScale(nn.Module):
