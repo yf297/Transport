@@ -2,7 +2,7 @@
 
 import torch
 
-from ..units import HOUR
+from ..units import HOUR, KM
 
 
 def fit_scalar(
@@ -12,9 +12,9 @@ def fit_scalar(
     batch_size=None,
     max_steps=100,
     lr_flow=0.004,
-    lr_warp=0.002,
+    lr_space=0.002,
     lr_variance=0.05,
-    lr_time_lengthscale=0.01,
+    lr_time=0.01,
     log_every=5,
     device="cpu",
 ):
@@ -24,9 +24,9 @@ def fit_scalar(
     Each step uses every point if `batch_size` is None, and otherwise `batch_size` points
     drawn at random over all times and positions.
 
-    There are four learning rates: `lr_flow` for the flow, `lr_warp` for the warp,
-    `lr_variance` for the variance and the noise variance together, and
-    `lr_time_lengthscale` for the lengthscale of time.
+    There are four learning rates: `lr_flow` for the flow, `lr_space` for the warp, or
+    for the lengthscale matrix of space when there is no warp, `lr_variance` for the
+    variance and the noise variance together, and `lr_time` for the lengthscale of time.
 
     Every `log_every` steps the fit is reported, with the RMSE against the velocity
     `reference` if there is one. The reference is at the points of the scalar, and that
@@ -37,14 +37,17 @@ def fit_scalar(
 
     gp.to(device)
     gp.train()
+    space_parameters = [gp.log_space_lengthscales, gp.shear]
+    if gp.warp is not None:
+        space_parameters = list(gp.warp.parameters())
     variance_parameters = list(gp.covar_module.parameters(recurse=False))
     noise_parameters = list(gp.likelihood.parameters())
     time_parameters = [gp.log_time_lengthscale]
     groups = [
         {"params": gp.flow.parameters(), "name": "flow", "lr": lr_flow},
-        {"params": gp.warp.parameters(), "name": "warp", "lr": lr_warp},
+        {"params": space_parameters, "name": "space", "lr": lr_space},
         {"params": variance_parameters + noise_parameters, "name": "variance", "lr": lr_variance},
-        {"params": time_parameters, "name": "time lengthscale", "lr": lr_time_lengthscale},
+        {"params": time_parameters, "name": "time", "lr": lr_time},
     ]
     optimizer = torch.optim.Adam(groups)
     scheduler = torch.optim.lr_scheduler.PolynomialLR(optimizer, total_iters=max_steps, power=1)
@@ -83,11 +86,25 @@ def _report_rates(optimizer):
 
 
 def _report_gp(gp, scalar):
-    """Print the lengthscale of time, and the noise as a fraction of the starting variance."""
+    """Print the lengthscales, time and trained space, and the noise as a fraction.
+
+    The noise is a fraction of the starting variance.
+    """
     time = _quantity(gp.time_lengthscale, scalar.points.time_units)
     if scalar.points.time_units == "s":
         time = _quantity(gp.time_lengthscale / HOUR, "hours")
     print(f"  Lengthscale in time: {time}")
+    if gp.warp is None:
+        long, short = gp.space_lengthscales
+        units = scalar.points.length_units
+        if units == "m":
+            long = long / KM
+            short = short / KM
+            units = "km"
+        print(
+            f"  Lengthscales in space: {_quantity(long, units)} along {gp.space_angle:.0f}°, "
+            f"{_quantity(short, units)} across"
+        )
     print(f"  Noise fraction: {gp.likelihood.noise.item():.4g}")
 
 

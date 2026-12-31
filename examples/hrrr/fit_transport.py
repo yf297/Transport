@@ -19,7 +19,7 @@ import torch
 import settings
 import shared
 import transport
-from transport import HOUR
+from transport import HOUR, KM
 
 
 def fit_transport(scalar, wind, time_lengthscale_hours):
@@ -32,7 +32,9 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
     torch.manual_seed(settings.SEED)
     scaling = transport.Scaling(scalar.points)
     flow = transport.NeuralFlow(scaling, **settings.FLOW)
-    warp = transport.NeuralWarp(**settings.WARP)
+    warp = None
+    if settings.WARP is not None:
+        warp = transport.NeuralWarp(**settings.WARP)
     gp = transport.TransportGP(
         flow=flow,
         warp=warp,
@@ -40,6 +42,7 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
         mean=scalar.mean(),
         variance=scalar.variance(),
         time_lengthscale=time_lengthscale_hours * HOUR,
+        space_lengthscale=settings.MODEL["space_lengthscale_km"] * KM,
         noise_variance=settings.MODEL["noise_fraction"] * scalar.variance(),
     )
     transport.fit_scalar(gp, scalar, reference=wind, device=settings.DEVICE, **settings.FIT)
@@ -48,6 +51,8 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
     fitted = {
         "variance": gp.variance,
         "time_lengthscale_hours": gp.time_lengthscale / HOUR,
+        "space_lengthscales_km": [length / KM for length in gp.space_lengthscales],
+        "space_angle_degrees": gp.space_angle,
         "noise_variance": gp.noise_variance,
     }
     return estimate, fitted
