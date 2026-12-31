@@ -6,12 +6,12 @@ The cases and every setting are in settings.py, and the cases are read as saved,
 loaded from the data when the data settings changed. Every case is fit with the settings. If
 `settings.PURE`, it is fit again with the lengthscale of time fixed at infinity, the pure
 transport model. The fit goes to the data's folder of results/: the settings it was made
-with and the fitted values of each case in transport.json, and the estimated winds in
-transport.pt.
+with and the fitted values of each case in transport.json, and the parameters of the
+fitted models and the estimated winds in transport.pt.
 
 Nothing is written into the paper here. `transport_results.py` writes the table of the
-fits and draws the figure of the estimate from the saved fit, and `comparison.py`
-compares it with the other methods.
+fits and draws the figures of the estimate and of the covariance from the saved fit, and
+`comparison.py` compares it with the other methods.
 """
 
 import math
@@ -24,45 +24,36 @@ import transport
 from transport import HOUR
 
 
-def fit_transport(scalar, wind, time_lengthscale_hours):
-    """Fit the transport model to one case, starting from this lengthscale of time.
+def fit_transport(scalar, wind, time_lengthscale_hours, rough_time_lengthscale_hours):
+    """Fit the transport model to one case, starting from these lengthscales of time.
 
-    An infinite lengthscale of time stays infinite. That is the pure transport model, in
-    which the scalar does not change along a trajectory. Return (estimate, fitted): the
-    estimated wind at the points of `wind`, and the fitted values of the covariance.
+    An infinite lengthscale of time stays infinite. With both infinite this is the pure
+    transport model, in which the scalar does not change along a trajectory. Return
+    (gp, estimate, fitted): the fitted model, the estimated wind at the points of `wind`,
+    and the fitted values of the covariance.
     """
     torch.manual_seed(settings.SEED)
-    scaling = transport.Scaling(scalar.points)
-    flow = transport.NeuralFlow(scaling, **settings.FLOW)
-    warp = transport.NeuralWarp(**settings.WARP)
-    scale = transport.NeuralScale(**settings.SCALE)
-    gp = transport.TransportGP(
-        flow=flow,
-        warp=warp,
-        scale=scale,
-        smoothness=settings.MODEL["smoothness"],
-        mean=scalar.mean(),
-        variance=scalar.variance(),
-        time_lengthscale=time_lengthscale_hours * HOUR,
-        noise_variance=settings.MODEL["noise_fraction"] * scalar.variance(),
-    )
+    gp = shared.build_model(scalar, time_lengthscale_hours, rough_time_lengthscale_hours)
     transport.fit_scalar(gp, scalar, reference=wind, device=settings.DEVICE, **settings.FIT)
     # The estimate at every point takes a while on the CPU, where the fit left the model.
-    flow.to(settings.DEVICE)
-    estimate = flow.velocity(wind.points)
-    flow.cpu()
+    gp.flow.to(settings.DEVICE)
+    estimate = gp.flow.velocity(wind.points)
+    gp.flow.cpu()
 
     fitted = {
         "time_lengthscale_hours": gp.time_lengthscale / HOUR,
+        "rough_lengthscale_km": gp.rough_lengthscale / transport.KM,
+        "rough_time_lengthscale_hours": gp.rough_time_lengthscale / HOUR,
         "noise_variance": gp.noise_variance,
     }
-    return estimate, fitted
+    return gp, estimate, fitted
 
 
 def fit():
     """Fit the transport model to every case and save the fit."""
     samples = shared.read_cases()
     cases = []
+    models = {}
     estimates = {}
     pure_estimates = {}
     for case in settings.CASES:
@@ -71,21 +62,28 @@ def fit():
         print(f"\n{key}: transport model", flush=True)
         # `fit_transport` sets the seed, so a fit depends on no fit before it, and the two
         # fits of a case start from the same flow.
-        time_lengthscale_hours = settings.MODEL["time_lengthscale_hours"]
-        estimate, fitted = fit_transport(scalar, wind, time_lengthscale_hours)
+        gp, estimate, fitted = fit_transport(
+            scalar,
+            wind,
+            settings.MODEL["time_lengthscale_hours"],
+            settings.MODEL["rough_time_lengthscale_hours"],
+        )
         fitted["key"] = key
+        models[key] = gp.state_dict()
         estimates[key] = estimate.values
         if settings.PURE:
             print("Pure transport model", flush=True)
-            pure_estimate, pure = fit_transport(scalar, wind, math.inf)
-            # Its lengthscale of time is infinite, which a JSON file cannot hold.
+            pure_gp, pure_estimate, pure = fit_transport(scalar, wind, math.inf, math.inf)
+            # Its lengthscales of time are infinite, which a JSON file cannot hold.
             del pure["time_lengthscale_hours"]
+            del pure["rough_time_lengthscale_hours"]
             fitted["pure"] = pure
             pure_estimates[key] = pure_estimate.values
         cases.append(fitted)
 
-    # The estimated wind of each case at the points of its wind, in their order.
-    saved = {"estimates": estimates, "pure_estimates": pure_estimates}
+    # The parameters of each case's fitted model, and its estimated wind at the points of
+    # its wind, in their order.
+    saved = {"models": models, "estimates": estimates, "pure_estimates": pure_estimates}
     shared.save_fit("transport", shared.transport_settings(), cases, saved)
 
 

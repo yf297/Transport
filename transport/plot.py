@@ -30,6 +30,9 @@ _MAP = {
 }
 # The color of the arrows of a reference velocity.
 ARROW_COLOR = "#22d3ee"
+# The color and width of the lines of a deformation grid.
+GRID_COLOR = "#e2e8f0"
+_GRID_WIDTH = 0.45
 # The width of an arrow's shaft, as a fraction of the panel's width.
 _ARROW_WIDTH = 0.0051
 # An arrow at this speed is this fraction of the panel's width long.
@@ -66,7 +69,7 @@ def draw_scalar(ax, scalar, time, extent, scale):
     `extent` is the region of the map, as `map_extent` returns it, and `scale` the color
     scale, as `color_scale` returns it.
     """
-    _panel(ax, scalar.points, time, extent)
+    _panel(ax, scalar.points, scalar.points.time_label(time), extent)
     XY, values = _frame(scalar, time)
     # A frame is n_y rows of n_x points, with x varying fastest.
     n_y = scalar.points.grid[1]
@@ -96,7 +99,7 @@ def draw_velocity(ax, velocity, time, extent, color):
     points. A speed has the same length in every panel. `extent` is the region of the map,
     as `map_extent` returns it.
     """
-    _panel(ax, velocity.points, time, extent)
+    _panel(ax, velocity.points, velocity.points.time_label(time), extent)
     XY, UV = _frame(velocity, time)
     rows = _spread(ax, XY, _N_ARROWS)
     # Called on the plain Matplotlib axes, so that Cartopy does not transform the arrows.
@@ -123,6 +126,27 @@ def draw_velocity(ax, velocity, time, extent, color):
         minshaft=2.2,
         zorder=3,
     )
+
+
+def draw_grid(ax, points, label, extent, lines):
+    """Draw a deformation grid on a map, under `label`, and return its lines.
+
+    `lines (n, m, 2)` holds n lines of m points each, in the units of `points`. `extent` is
+    the region of the map, as `map_extent` returns it.
+    """
+    _panel(ax, points, label, extent)
+    drawn = []
+    for line in lines.numpy():
+        # Called on the plain Matplotlib axes, so that Cartopy does not transform the line.
+        drawn += matplotlib.axes.Axes.plot(
+            ax,
+            line[:, 0],
+            line[:, 1],
+            color=GRID_COLOR,
+            linewidth=_GRID_WIDTH,
+            zorder=3,
+        )
+    return drawn
 
 
 def _spread(ax, XY, count):
@@ -162,8 +186,8 @@ def draw_key(ax, arrows, units):
     )
 
 
-def _panel(ax, points, time, extent):
-    """Set the region and labels of a panel, write the time above it, and draw the map.
+def _panel(ax, points, label, extent):
+    """Set the region and labels of a panel, write `label` above it, and draw the map.
 
     The map is drawn when the points have a projection.
     """
@@ -173,7 +197,7 @@ def _panel(ax, points, time, extent):
     # The map and the scalar are saved as one image, which a viewer opens quickly. The
     # arrows, above this, stay sharp at any zoom.
     ax.set_rasterization_zorder(2)
-    ax.text(0, _TITLE_HEIGHT, points.time_label(time), transform=ax.transAxes)
+    ax.text(0, _TITLE_HEIGHT, label, transform=ax.transAxes)
     if points.proj is None:
         ax.set(xlabel="x", ylabel="y")
         ax.locator_params(nbins=5)

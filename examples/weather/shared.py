@@ -116,6 +116,36 @@ def rmse(estimate, wind):
     return error.speed().rms()
 
 
+# ----------------------------------------------------------------------------- model
+
+
+def build_model(scalar, time_lengthscale_hours, rough_time_lengthscale_hours):
+    """Return the transport GP of a case as settings.py makes it, before any fit.
+
+    Its flow, warp, scale and ratio have the sizes of the settings, its mean and variance
+    are the scalar's, and its lengthscales of time start at the hours given.
+    """
+    scaling = transport.Scaling(scalar.points)
+    flow = transport.NeuralFlow(scaling, **settings.FLOW)
+    warp = transport.NeuralWarp(**settings.WARP)
+    scale = transport.NeuralScale(**settings.SCALE)
+    ratio = transport.NeuralScale(**settings.RATIO)
+    return transport.TransportGP(
+        flow=flow,
+        warp=warp,
+        scale=scale,
+        ratio=ratio,
+        smoothness=settings.MODEL["smoothness"],
+        mean=scalar.mean(),
+        variance=scalar.variance(),
+        time_lengthscale=time_lengthscale_hours * transport.HOUR,
+        rough_fraction=settings.MODEL["rough_fraction"],
+        rough_lengthscale=settings.MODEL["rough_lengthscale_km"] * transport.KM,
+        rough_time_lengthscale=rough_time_lengthscale_hours * transport.HOUR,
+        noise_variance=settings.MODEL["noise_fraction"] * scalar.variance(),
+    )
+
+
 # ----------------------------------------------------------------------------- settings
 
 
@@ -148,6 +178,7 @@ def transport_settings():
     chosen["FLOW"] = settings.FLOW
     chosen["WARP"] = settings.WARP
     chosen["SCALE"] = settings.SCALE
+    chosen["RATIO"] = settings.RATIO
     chosen["MODEL"] = settings.MODEL
     chosen["FIT"] = settings.FIT
     chosen["PURE"] = settings.PURE
