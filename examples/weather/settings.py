@@ -66,9 +66,9 @@ FIT = {
     # Fit every factor-th grid point along x and y.
     "factor": 3,
     # None fits all the points at every step.
-    "spatial_batch_size": 700,
+    "spatial_batch_size": 1600,
     "max_steps": 600,
-    "lr_flow": 0.004,
+    "lr_flow": 0.005,
     "lr_space": 0.002,
     "lr_variance": 0.04,
     "lr_noise": 0.04,

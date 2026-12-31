@@ -6,7 +6,7 @@ from ..units import HOUR
 
 # The fraction of the steps over which the rates of the warp, the noise and the
 # lengthscale of time ramp up, before their cosine annealing.
-_RAMP = 0.3
+_RAMP = 0.1
 
 
 def fit_scalar(
@@ -58,18 +58,18 @@ def fit_scalar(
     variance_parameters = list(gp.covar_module.parameters(recurse=False))
     noise_parameters = list(gp.likelihood.parameters())
     time_parameters = [gp.log_time_lengthscale]
-    # The flow and the variance have their rates decay linearly from the start. The warp,
-    # the noise and the lengthscale of time ramp up over `_RAMP` of the steps first, then
-    # follow cosine annealing.
+    # The flow has its rate decay linearly from the start. The warp, the variance, the noise
+    # and the lengthscale of time ramp up over `_RAMP` of the steps first, then follow
+    # cosine annealing.
     fast = torch.optim.Adam(
         [
             {"params": gp.flow.parameters(), "name": "flow", "lr": lr_flow},
-            {"params": variance_parameters, "name": "variance", "lr": lr_variance},
         ]
     )
     slow = torch.optim.Adam(
         [
             {"params": gp.warp.parameters(), "name": "space", "lr": lr_space},
+            {"params": variance_parameters, "name": "variance", "lr": lr_variance},
             {"params": noise_parameters, "name": "noise", "lr": lr_noise},
             {"params": time_parameters, "name": "time", "lr": lr_time},
         ]
