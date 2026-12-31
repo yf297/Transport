@@ -9,7 +9,7 @@ from ..samples import VelocitySample
 # every block is invertible.
 _LIPSCHITZ_LIMIT = 0.95
 # The velocity is computed this many points at a time, which bounds the memory it takes.
-_CHUNK = 50000
+_CHUNK = 100000
 # The power iterations that find the largest singular value of a weight when a block is
 # made, and that refine it each time the block is used.
 _START_ITERATIONS = 200

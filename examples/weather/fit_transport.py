@@ -2,8 +2,8 @@
 
     python examples/weather/fit_transport.py
 
-The cases and every setting are in settings.py, and the cases are read as `cases.py`
-saved them. Every case is fit with the settings. If
+The cases and every setting are in settings.py, and the cases are read as saved, or
+loaded from the data when the data settings changed. Every case is fit with the settings. If
 `settings.PURE`, it is fit again with the lengthscale of time fixed at infinity, the pure
 transport model. The fit goes to the data's folder of results/: the settings it was made
 with and the fitted values of each case in transport.json, and the estimated winds in

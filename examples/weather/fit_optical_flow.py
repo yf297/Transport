@@ -2,8 +2,8 @@
 
     python examples/weather/fit_optical_flow.py
 
-The cases and every setting are in settings.py, and the cases are read as `cases.py`
-saved them. Every case is fit with each attachment of
+The cases and every setting are in settings.py, and the cases are read as saved, or
+loaded from the data when the data settings changed. Every case is fit with each attachment of
 the settings. The fit goes to the data's folder of results/: the settings it was made with
 in optical_flow.json, and the estimated winds in optical_flow.pt. This needs no GPU.
 

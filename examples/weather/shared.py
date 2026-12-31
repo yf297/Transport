@@ -1,9 +1,10 @@
 """What the scripts of the weather example share: the cases, the saved fits and the tables.
 
 The data are those of `settings.DATA`, HRRR or GOES, and its name is the folder
-of the saved cases and fits and of the figures and tables. `cases.py` loads the cases
-from the data and saves them in that folder of results/ as cases.json and cases.pt, and
-every other script reads them from there. A fit script saves its fit there in the same
+of the saved cases and fits and of the figures and tables. The cases are loaded from the
+data and saved in that folder of results/ as cases.json and cases.pt, and a script reads
+them from there, loading them afresh when the data settings have changed since they were
+saved. A fit script saves its fit there in the same
 way, as two files such as transport.json and transport.pt. The first holds the time of
 the fit, the settings it was made with and what it found for each case. The second holds
 the estimated winds. A script that reads a saved file stops if those settings are no
@@ -31,7 +32,7 @@ DATA_NAME = DATA_NAMES[settings.DATA]
 SCALAR_NAMES = {"water_vapor": "water vapor", "dewpoint": "dew point"}
 SCALAR_NAME = "brightness temperature"
 if settings.DATA == "hrrr":
-    SCALAR_NAME = SCALAR_NAMES[settings.VARIABLE]
+    SCALAR_NAME = SCALAR_NAMES[settings.HRRR["variable"]]
 HEADER = "% Written by the scripts in examples/weather. Do not edit: run them again.\n"
 # The transport model is this bright orange: the arrows of its estimate, and its dot in the
 # figure of the comparison.
@@ -76,14 +77,13 @@ def load_case(case):
     if settings.DATA == "hrrr":
         scalar, wind = transport.hrrr.load(
             date=date,
-            lead=settings.LEAD,
+            lead=settings.HRRR["lead"],
             hours=settings.HOURS,
             level=case["level"],
             center=case["center"],
             side=side,
-            variable=settings.VARIABLE,
+            variable=settings.HRRR["variable"],
         )
-        wind = wind.grid_subsample(settings.FACTOR)
     else:
         scalar, wind = transport.goes.load(
             date=date,
@@ -95,8 +95,6 @@ def load_case(case):
         # The derived motion winds are relative to the ground, and the flow is in the
         # satellite's projection, so they are converted to it.
         wind = transport.goes.projected_velocity(wind)
-    # The case is loaded on every point of the data's grid, and thinned here.
-    scalar = scalar.grid_subsample(settings.FACTOR)
     n_times, n_y, n_x = scalar.points.grid
     n_points = len(scalar.values)
     speed = wind.speed()
@@ -119,11 +117,15 @@ def rmse(estimate, wind):
 
 
 def data_settings():
-    """Return the settings every fit depends on: the data of the cases, and the seed.
+    """Return the settings every fit depends on: the data set's block, and the seed.
 
     A case's key holds its place, its day, its hour and its level. Its center and its
     side are held beside it.
     """
+    chosen = {"DATA": settings.DATA, "SEED": settings.SEED}
+    for name, value in settings.DATA_SETTINGS.items():
+        if name != "cases":
+            chosen[name] = value
     cases = []
     for case in settings.CASES:
         described = {
@@ -132,15 +134,8 @@ def data_settings():
             "side_km": case.get("side", settings.SIDE),
         }
         cases.append(described)
-    return {
-        "DATA": settings.DATA,
-        "HOURS": settings.HOURS,
-        "LEAD": settings.LEAD,
-        "FACTOR": settings.FACTOR,
-        "VARIABLE": settings.VARIABLE,
-        "SEED": settings.SEED,
-        "cases": cases,
-    }
+    chosen["cases"] = cases
+    return chosen
 
 
 def transport_settings():
@@ -190,8 +185,6 @@ def load_fit(name, chosen):
     to run. The fits read this way are then all of the same cases and the same seed.
     """
     script = f"fit_{name}.py"
-    if name == "cases":
-        script = "cases.py"
     path = RESULTS / f"{name}.json"
     if not path.exists():
         sys.exit(f"There is no saved {path}: run {script}.")
@@ -212,26 +205,40 @@ def load_fit(name, chosen):
 # ----------------------------------------------------------------------------- saved cases
 
 
-def save_cases(samples):
-    """Save the loaded cases in the data's folder of results/, as cases.json and cases.pt.
+def load_cases():
+    """Load every case from the data, save them all, and return the (scalar, wind) of each.
 
-    `samples` holds the (scalar, wind) of each case by its key. The first file holds the
-    time and the data settings the cases were loaded with, and the second the samples.
+    The cases are saved in the data's folder of results/, as cases.json and cases.pt,
+    by their keys. The first file holds the time and the data settings the cases were
+    loaded with, and the second the samples.
     """
+    samples = {}
+    for case in settings.CASES:
+        samples[case_key(case)] = load_case(case)
     cases = []
     for key in samples:
         cases.append({"key": key})
     save_fit("cases", data_settings(), cases, samples)
+    return samples
 
 
 def read_cases():
-    """Return the saved (scalar, wind) of each case by its key.
+    """Return the (scalar, wind) of each case by its key, from the saved cases.
 
-    The script stops if there are no saved cases, or if they were loaded with other data
-    settings than those in settings.py now, and names cases.py to run.
+    The cases are loaded from the data first, and saved, when there are no saved cases or
+    the saved ones were loaded with other data settings than those in settings.py now.
     """
-    saved, samples = load_fit("cases", data_settings())
-    return samples
+    path = RESULTS / "cases.json"
+    if path.exists():
+        with open(path) as file:
+            saved = json.load(file)
+        # A file holds lists where settings.py may hold tuples, so the settings are
+        # compared as a file holds them.
+        if saved["settings"] == json.loads(json.dumps(data_settings())):
+            samples = torch.load(RESULTS / "cases.pt", weights_only=False)
+            print(f"read cases.pt, saved at {saved['time']}", flush=True)
+            return samples
+    return load_cases()
 
 
 # ----------------------------------------------------------------------------- tables

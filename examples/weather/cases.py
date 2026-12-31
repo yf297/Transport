@@ -189,15 +189,13 @@ def cases():
     summaries = []
     scalars = []
     winds = []
-    samples = {}
+    # The cases are loaded from the data here whatever is saved, and saved again.
+    samples = shared.load_cases()
     for case in settings.CASES:
-        scalar, wind = shared.load_case(case)
+        scalar, wind = samples[shared.case_key(case)]
         summaries.append(describe(case, wind))
         scalars.append(scalar)
         winds.append(wind)
-        samples[shared.case_key(case)] = (scalar, wind)
-    # The other scripts read the cases from here, and do not load them again.
-    shared.save_cases(samples)
 
     folder = shared.GENERATED
     folder.mkdir(parents=True, exist_ok=True)

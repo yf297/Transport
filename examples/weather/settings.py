@@ -5,58 +5,71 @@ import os
 # ----------------------------------------------------------------------------- data
 # After a change here, run `cases.py` and every fit script.
 
-# "hrrr" (3 km, an image every hour, the wind of the forecast) or "goes" (2 km, an image
-# every half hour, the derived motion winds where they are). The shell scripts in this
-# folder set the environment variable; without it, the data are HRRR.
+# "hrrr" or "goes": the shell scripts in this folder set the environment variable, and
+# without it the data are HRRR. Each data set has its own block of settings below.
 DATA = os.environ.get("DATA", "hrrr")
-# Side of each region, in km.
-SIDE = 1200
-# Hours after the first image.
-HOURS = 4
-# HRRR only: hours from the start of the run to the first image. LEAD + HOURS is at most 18.
-LEAD = 3
-# Keep every FACTOR-th grid point.
-FACTOR = 1
-# HRRR only: "water_vapor" or "dewpoint".
-VARIABLE = "dewpoint"
 
-# The cases of each data set. `center` is (longitude, latitude) and `hour` is in UTC.
-# `level` is in mb with HRRR, and the ABI band with GOES: 8, 9 and 10 are the water vapor
-# bands, from the upper to the lower troposphere.
-HRRR_CASES = [
-    # {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 400},
-    {"place": "Carolina", "center": (-85, 34), "date": "2024-09-18", "hour": 6, "level": 500},
-    {"place": "Carolina", "center": (-85, 35), "date": "2024-09-18", "hour": 6, "level": 500},
+# In a block, `side` is the side of each region in km and `hours` the hours after the
+# first image. A case's `center` is (longitude, latitude) and its `hour` is in UTC.
 
-    # {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 600},
-]
-GOES_CASES = [
-    {"place": "Carolina", "center": (-85, 33), "date": "2024-09-18", "hour": 6, "level": 8},
-]
-CASES = {"hrrr": HRRR_CASES, "goes": GOES_CASES}[DATA]
+# HRRR: 3 km, an image every hour, the wind of the forecast. `lead` is the hours from the
+# start of the run to the first image, and lead + hours is at most 18. `variable` is
+# "water_vapor" or "dewpoint". A case's `level` is in mb.
+HRRR = {
+    "side": 1500,
+    "hours": 4,
+    "lead": 3,
+    "variable": "dewpoint",
+    "cases": [
+        {"place": "Carolina", "center": (-81, 34), "date": "2024-09-18", "hour": 6, "level": 500},
+        {"place": "Carolina", "center": (-81, 34), "date": "2024-09-18", "hour": 6, "level": 750},
+        {"place": "Carolina", "center": (-81, 34), "date": "2024-09-29", "hour": 6, "level": 750},
+        {"place": "Carolina", "center": (-81, 34), "date": "2024-09-30", "hour": 6, "level": 750},
+    ],
+}
+# GOES: 2 km, an image every half hour, the derived motion winds where they are. A case's
+# `level` is the ABI band: 8, 9 and 10 are the water vapor bands, from the upper to the
+# lower troposphere.
+GOES = {
+    "side": 999,
+    "hours": 4,
+    "cases": [
+        {"place": "Carolina", "center": (-85, 33), "date": "2024-09-18", "hour": 0, "level": 8},
+        {"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 0, "level": 8},
+
+    ],
+}
+DATA_SETTINGS = {"hrrr": HRRR, "goes": GOES}[DATA]
+SIDE = DATA_SETTINGS["side"]
+HOURS = DATA_SETTINGS["hours"]
+CASES = DATA_SETTINGS["cases"]
 # The cases drawn in the figure of the cases.
-FIGURE_CASES = list(range(len(CASES)))
+FIGURE_CASES = [2,3,4,5]
+#list(range(len(CASES)))
 
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `fit_transport.py`.
 
-FLOW = {"hidden": 128, "depth": 4, "n_blocks": 6}
-WARP = {"hidden": 64, "depth": 2, "n_blocks": 3}
+FLOW = {"hidden": 64, "depth": 4, "n_blocks": 6}
+WARP = {"hidden": 48, "depth": 2, "n_blocks": 2}
 MODEL = {
     "smoothness": 1.5,
     "time_lengthscale_hours": 12,
     # Starting noise variance, as a fraction of the variance.
-    "noise_fraction": 0.01,
+    "noise_fraction": 0.05,
 }
 # Also fit every case with an infinite lengthscale of time.
 PURE = False
 FIT = {
+    # Fit every factor-th grid point along x and y.
+    "factor": 2,
     # None fits all the points at every step.
-    "batch_size": 3000,
-    "max_steps": 600,
-    "lr_flow": 0.004,
-    "lr_space": 0.003,
-    "lr_variance": 0.03,
+    "spatial_batch_size": 1048,
+    "max_steps": 1200,
+    "lr_flow": 0.003,
+    "lr_space": 0.002,
+    "lr_variance": 0.04,
+    "lr_noise": 0.04,
     "lr_time": 0.02,
     "log_every": 100,
 }

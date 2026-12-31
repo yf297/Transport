@@ -4,68 +4,107 @@ import torch
 
 from ..units import HOUR
 
+# The fraction of the steps over which the rates of the warp, the noise and the
+# lengthscale of time ramp up, before their cosine annealing.
+_RAMP = 0.3
+
 
 def fit_scalar(
     gp,
     scalar,
     reference=None,
-    batch_size=None,
+    factor=1,
+    spatial_batch_size=None,
     max_steps=100,
-    lr_flow=0.004,
-    lr_space=0.002,
-    lr_variance=0.05,
+    lr_flow=0.003,
+    lr_space=0.001,
+    lr_variance=0.02,
+    lr_noise=0.02,
     lr_time=0.01,
     log_every=5,
     device="cpu",
 ):
     """Fit the flow, the warp and the covariance of `gp` to a scalar by maximum likelihood.
 
-    The fit takes `max_steps` steps of Adam, numbered from 1. Each step uses every point
-    if `batch_size` is None, and otherwise `batch_size` points drawn at random over space
-    and time together.
+    A scalar on a grid is fit on every `factor`-th grid point along x and y. The fit takes
+    `max_steps` steps of Adam, numbered from 1. Each step uses every point if
+    `spatial_batch_size` is None, and otherwise `spatial_batch_size` positions drawn at
+    random, at every time. The scalar has the same positions at every time, time by time.
 
-    There are four learning rates: `lr_flow` for the flow, `lr_space` for the warp,
-    `lr_variance` for the variance and the noise variance together, and `lr_time` for the
-    lengthscale of time.
+    There are five learning rates: `lr_flow` for the flow, `lr_space` for the warp,
+    `lr_variance` for the variance, `lr_noise` for the noise variance and `lr_time` for
+    the lengthscale of time. The first two decay linearly to zero over the steps. The
+    other three ramp up linearly over `_RAMP` of the steps, then follow cosine annealing
+    to zero.
 
     Every `log_every` steps the fit is reported, with the RMSE against the velocity
-    `reference` if there is one. A reference at the points of the scalar is scored on the
-    points the step used, and one at other points on all of them.
+    `reference` if there is one. A reference on a grid is thinned as the scalar is. A
+    reference at the points of the scalar is scored on the points the step used, and one
+    at other points on all of them.
     """
+    if scalar.points.grid is not None:
+        scalar = scalar.grid_subsample(factor)
+    if reference is not None and reference.points.grid is not None:
+        reference = reference.grid_subsample(factor)
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
+    # The points are time by time, so a position has the same row within every time.
+    n_times = len(scalar.points.T.unique())
+    n_positions = len(Z) // n_times
+    first_rows = torch.arange(n_times) * n_positions
 
     gp.to(device)
     gp.train()
     variance_parameters = list(gp.covar_module.parameters(recurse=False))
     noise_parameters = list(gp.likelihood.parameters())
     time_parameters = [gp.log_time_lengthscale]
-    groups = [
-        {"params": gp.flow.parameters(), "name": "flow", "lr": lr_flow},
-        {"params": gp.warp.parameters(), "name": "space", "lr": lr_space},
-        {"params": variance_parameters + noise_parameters, "name": "variance", "lr": lr_variance},
-        {"params": time_parameters, "name": "time", "lr": lr_time},
+    # The flow and the variance have their rates decay linearly from the start. The warp,
+    # the noise and the lengthscale of time ramp up over `_RAMP` of the steps first, then
+    # follow cosine annealing.
+    fast = torch.optim.Adam(
+        [
+            {"params": gp.flow.parameters(), "name": "flow", "lr": lr_flow},
+            {"params": variance_parameters, "name": "variance", "lr": lr_variance},
+        ]
+    )
+    slow = torch.optim.Adam(
+        [
+            {"params": gp.warp.parameters(), "name": "space", "lr": lr_space},
+            {"params": noise_parameters, "name": "noise", "lr": lr_noise},
+            {"params": time_parameters, "name": "time", "lr": lr_time},
+        ]
+    )
+    optimizers = [fast, slow]
+    ramp_steps = round(_RAMP * max_steps)
+    ramp = torch.optim.lr_scheduler.LinearLR(slow, start_factor=0.01, total_iters=ramp_steps)
+    annealing = torch.optim.lr_scheduler.CosineAnnealingLR(slow, T_max=max_steps - ramp_steps)
+    schedulers = [
+        torch.optim.lr_scheduler.PolynomialLR(fast, total_iters=max_steps, power=1),
+        torch.optim.lr_scheduler.SequentialLR(slow, [ramp, annealing], milestones=[ramp_steps]),
     ]
-    optimizer = torch.optim.Adam(groups)
-    scheduler = torch.optim.lr_scheduler.PolynomialLR(optimizer, total_iters=max_steps, power=1)
 
+    print(f"Fitting {len(Z):,} points on {device}, {max_steps} steps", flush=True)
     for step in range(1, max_steps + 1):
-        optimizer.zero_grad()
+        for optimizer in optimizers:
+            optimizer.zero_grad()
         rows = None
-        if batch_size is None:
+        if spatial_batch_size is None:
             loss = gp.loss(TXY, Z)
         else:
             # Drawn on the CPU, so a seed gives the same batches on any device.
-            rows = torch.randperm(len(Z))[:batch_size]
+            positions = torch.randperm(n_positions)[:spatial_batch_size]
+            rows = (first_rows[:, None] + positions[None, :]).flatten()
             batch = rows.to(device)
             loss = gp.loss(TXY[batch], Z[batch])
         loss.backward()
-        optimizer.step()
-        scheduler.step()
+        for optimizer in optimizers:
+            optimizer.step()
+        for scheduler in schedulers:
+            scheduler.step()
 
         if log_every and (step % log_every == 0 or step == max_steps):
             print(f"Step {step}")
-            _report_rates(optimizer)
+            _report_rates(optimizers)
             _report_gp(gp, scalar)
             if reference is not None:
                 reference_rows = None
@@ -78,11 +117,12 @@ def fit_scalar(
     gp.cpu()
 
 
-def _report_rates(optimizer):
+def _report_rates(optimizers):
     """Print the current learning rate of each group of parameters, one to a line."""
     print("  Learning rates")
-    for group in optimizer.param_groups:
-        print(f"    {group['name']}: {group['lr']:.2g}")
+    for optimizer in optimizers:
+        for group in optimizer.param_groups:
+            print(f"    {group['name']}: {group['lr']:.2g}")
 
 
 def _report_gp(gp, scalar):

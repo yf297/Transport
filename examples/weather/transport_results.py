@@ -4,7 +4,7 @@
 
 Nothing is fit here. The fit is the one `fit_transport.py` saved in the data's folder of
 results/, and the script stops if there is none, or if it was not made with the settings
-in settings.py. The cases are read as `cases.py` saved them, for their wind, which gives
+in settings.py. The cases are read as saved, for their wind, which gives
 the RMSE of the saved estimate. The table of the fits (fit_table.tex) and the figure of the estimate
 (estimate.pdf) go to the data's folder of paper/generated. This needs no GPU.
 """

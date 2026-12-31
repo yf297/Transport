@@ -3,7 +3,7 @@
     python examples/weather/comparison.py
 
 Nothing is fit here. The fits are those `fit_transport.py` and `fit_optical_flow.py` saved
-in the data's folder of results/, and the cases are read as `cases.py` saved them. The
+in the data's folder of results/, and the cases are read as saved. The
 script stops if a file is missing, or if one was not made with the settings in
 settings.py, so the fits compared are all of the same cases and the same seed.
 
