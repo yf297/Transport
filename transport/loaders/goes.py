@@ -42,8 +42,9 @@ def load(date, hours, band, center, width, height, every=6):
     for file in frames["file"]:
         datasets.append(xr.open_dataset(_download(file)))
     ds = xr.concat(datasets, "t")
-    height = ds.goes_imager_projection.perspective_point_height
-    ds = ds.assign_coords(x=ds.x * height, y=ds.y * height)
+    # The files give x and y as angles from the satellite, which its height turns into meters.
+    satellite_height = ds.goes_imager_projection.perspective_point_height
+    ds = ds.assign_coords(x=ds.x * satellite_height, y=ds.y * satellite_height)
     proj = ds.metpy.parse_cf("CMI").metpy.cartopy_crs
     center_x, center_y = proj.transform_point(*center, PLATE_CARREE)
     half_width = width * KM / 2
