@@ -15,8 +15,7 @@ def fit_scalar(
     gp,
     scalar,
     reference=None,
-    factor=1,
-    spatial_batch_size=None,
+    batch_size=None,
     max_steps=100,
     lr_flow=0.003,
     lr_space=0.001,
@@ -28,10 +27,10 @@ def fit_scalar(
 ):
     """Fit the flow, the warp, the scale and the noise of `gp` to a scalar by maximum likelihood.
 
-    A scalar on a grid is fit on every `factor`-th grid point along x and y. The fit takes
-    `max_steps` steps of Adam, numbered from 1. Each step uses every point if
-    `spatial_batch_size` is None, and otherwise `spatial_batch_size` positions drawn at
-    random, at every time. The scalar has the same positions at every time, time by time.
+    The fit takes `max_steps` steps of Adam, numbered from 1. Each step uses every point if
+    `batch_size` is None, and otherwise about `batch_size` points: an equal share at every
+    time, at positions drawn at random, afresh at each time. The scalar has the same
+    positions at every time, time by time.
 
     There are five learning rates: `lr_flow` for the flow, `lr_space` for the warp,
     `lr_scale` for the scale, `lr_noise` for the noise variance and `lr_time` for the
@@ -40,14 +39,9 @@ def fit_scalar(
 
     Every `log_every` steps the fit is reported, with the time since it started, the
     spread of the standard deviation over the points, and the RMSE against the velocity
-    `reference` if there is one. A reference on a grid is thinned as the scalar is. A
-    reference at the points of the scalar is scored on the points the step used, and one
-    at other points on all of them.
+    `reference` if there is one. A reference at the points of the scalar is scored on the
+    points the step used, and one at other points on all of them.
     """
-    if scalar.points.grid is not None:
-        scalar = scalar.grid_subsample(factor)
-    if reference is not None and reference.points.grid is not None:
-        reference = reference.grid_subsample(factor)
     gp.to(device)
     gp.train()
     TXY = gp.flow.scaling(scalar.points.TXY.to(device))
@@ -56,6 +50,8 @@ def fit_scalar(
     n_times = len(scalar.points.T.unique())
     n_positions = len(Z) // n_times
     first_rows = torch.arange(n_times) * n_positions
+    if batch_size is not None:
+        per_time = round(batch_size / n_times)
 
     noise_parameters = list(gp.likelihood.parameters())
     time_parameters = [gp.log_time_lengthscale]
@@ -90,12 +86,15 @@ def fit_scalar(
         for optimizer in optimizers:
             optimizer.zero_grad()
         rows = None
-        if spatial_batch_size is None:
+        if batch_size is None:
             loss = gp.loss(TXY, Z)
         else:
             # Drawn on the CPU, so a seed gives the same batches on any device.
-            positions = torch.randperm(n_positions)[:spatial_batch_size]
-            rows = (first_rows[:, None] + positions[None, :]).flatten()
+            parts = []
+            for frame in range(n_times):
+                positions = torch.randperm(n_positions)[:per_time]
+                parts.append(first_rows[frame] + positions)
+            rows = torch.cat(parts, dim=0)
             batch = rows.to(device)
             loss = gp.loss(TXY[batch], Z[batch])
         loss.backward()

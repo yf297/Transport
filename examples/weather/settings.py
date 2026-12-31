@@ -24,8 +24,8 @@ HRRR = {
     "variable": "dewpoint",
     "cases": [
         {"place": "Carolina", "center": (-85, 35), "date": "2024-09-18", "hour": 6, "level": 500},
-        #{"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 750},
-        #{"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 850},
+        {"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 750},
+        {"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 850},
     ],
 }
 # GOES: 2 km, an image every half hour, the derived motion winds where they are. A case's
@@ -64,11 +64,9 @@ MODEL = {
 # Also fit every case with an infinite lengthscale of time.
 PURE = False
 FIT = {
-    # Fit every factor-th grid point along x and y.
-    "factor": 1,
-    # Positions drawn at every time, so a step uses this many points times the number of
-    # images. None fits all the points at every step.
-    "spatial_batch_size": 1600,
+    # Points drawn at every step, shared equally among the images, at positions drawn
+    # afresh in each. None fits all the points at every step.
+    "batch_size": 6500,
     "max_steps": 600,
     "lr_flow": 0.005,
     "lr_space": 0.002,
