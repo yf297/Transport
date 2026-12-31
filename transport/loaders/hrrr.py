@@ -24,15 +24,15 @@ _SCALARS = {
 }
 
 
-def load(date, lead, hours, level, center, side, factor=1, variable="dewpoint"):
+def load(date, lead, hours, level, center, side, variable="dewpoint"):
     """Load a scalar and the wind at `date` and at every hour after it for `hours` hours.
 
     Every frame is a forecast of one run, the one that started `lead` hours before `date`.
     HRRR starts a run every hour. With a `lead` of 0 the first frame is the analysis of
-    the run, its starting state. Both samples are on one grid, a square `side` km wide
-    centered on `center` (longitude, latitude), with every `factor`-th grid point along x
-    and y. `level` is in millibars. `variable` is "dewpoint" or "water_vapor", the specific
-    humidity in grams of water vapor per kilogram of air.
+    the run, its starting state. Both samples are on one grid, every point of HRRR's grid in
+    a square `side` km wide centered on `center` (longitude, latitude). A sample is thinned
+    with `grid_subsample(factor)`. `level` is in millibars. `variable` is "dewpoint" or
+    "water_vapor", the specific humidity in grams of water vapor per kilogram of air.
     """
     file_name, dataset_name = _SCALARS[variable]
 
@@ -64,7 +64,6 @@ def load(date, lead, hours, level, center, side, factor=1, variable="dewpoint"):
         x=slice(center_x - half, center_x + half),
         y=slice(center_y + half, center_y - half),
     )
-    ds = ds.isel(x=slice(None, None, factor), y=slice(None, None, factor))
 
     T = torch.arange(hours + 1, dtype=torch.float32) * HOUR
     x = _tensor(ds.x.values)

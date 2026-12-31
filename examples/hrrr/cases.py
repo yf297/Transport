@@ -4,8 +4,8 @@
 
 The cases are those of settings.py. Each is loaded, and the figure of the cases
 (cases.pdf) and their table (cases_table.tex) go to paper/generated/hrrr. The table is
-also printed, with the place and the RMS wind of each case, so that a day can be judged
-before it is fit. This needs no GPU and no saved fit.
+also printed, with the place, the RMS wind and the maximum wind speed of each case, so that
+a day can be judged before it is fit. This needs no GPU and no saved fit.
 """
 
 import sys
@@ -40,6 +40,7 @@ def describe(label, case, wind):
     """Return what the table of the cases gives for one case, with its letter `label`."""
     points = wind.points
     times = points.T.unique().tolist()
+    speed = wind.speed()
     return {
         "label": label,
         "place": case.get("place"),
@@ -48,14 +49,18 @@ def describe(label, case, wind):
         "level": case["level"],
         "first_time": points.time_label(times[0]).replace(" UTC", ""),
         "last_time": points.time_label(times[-1]).replace(" UTC", ""),
-        "rms": wind.speed().rms(),
+        "rms": speed.rms(),
+        "maximum": speed.values.max().item(),
     }
 
 
 def cases_table(summaries):
-    """Return the table of the cases: the letter of each, where and when, and its RMS wind."""
-    head = ["Case", "Center", "Date", "Time (UTC)", "Level (mb)", "RMS"]
-    align = "llllrr"
+    """Return the table of the cases: the letter of each, where and when, and its wind.
+
+    The wind is given by its RMS and its maximum speed.
+    """
+    head = ["Case", "Center", "Date", "Time (UTC)", "Level (mb)", "RMS", "Max"]
+    align = "llllrrr"
     rows = []
     for s in summaries:
         cells = [
@@ -65,6 +70,7 @@ def cases_table(summaries):
             f"{s['first_time']}--{s['last_time']}",
             f"{s['level']}",
             f"{s['rms']:.1f}",
+            f"{s['maximum']:.1f}",
         ]
         rows.append(" & ".join(cells) + " \\\\")
     return shared.tabular(align, head, "\n".join(rows))
@@ -75,7 +81,7 @@ def print_cases_table(summaries):
 
     It has the numbers of `cases_table`, with the place of each case beside its letter.
     """
-    head = ["case", "place", "center", "date", "time (UTC)", "level", "RMS"]
+    head = ["case", "place", "center", "date", "time (UTC)", "level", "RMS", "max"]
     rows = [head]
     for s in summaries:
         center = s["center"]
@@ -87,6 +93,7 @@ def print_cases_table(summaries):
             f"{s['first_time']}-{s['last_time']}",
             f"{s['level']}",
             f"{s['rms']:.2f}",
+            f"{s['maximum']:.2f}",
         ]
         rows.append(cells)
     shared.print_rows(rows)

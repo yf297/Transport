@@ -4,22 +4,21 @@
 # After a change here, run `cases.py` and every fit script.
 
 # Side of each region, in km.
-SIDE = 420
+SIDE = 870
 # Hours after the first image.
 HOURS = 4
 # Hours from the start of the HRRR run to the first image. LEAD + HOURS is at most 18.
 LEAD = 3
 # Keep every FACTOR-th point of HRRR's 3 km grid.
-FACTOR = 4
+FACTOR = 1
 # "water_vapor" or "dewpoint".
 VARIABLE = "dewpoint"
 
 # `center` is (longitude, latitude), `hour` is in UTC and `level` is in mb.
 CASES = [
-    {"place": "Carolina", "center": (-87, 37), "date": "2024-09-28", "hour": 6, "level": 750},
-    #{"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 6, "level": 650},
-    #{"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 6, "level": 750},
-    #{"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 6, "level": 850}, # smoothness 0.5
+    {"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 6, "level": 650},
+    {"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 6, "level": 750},
+    {"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 6, "level": 850}, # smoothness 0.5
 
 ]
 # The cases drawn in the figure of the cases.

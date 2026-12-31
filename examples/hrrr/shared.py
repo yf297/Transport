@@ -59,9 +59,11 @@ def load_case(case):
         level=case["level"],
         center=case["center"],
         side=side,
-        factor=settings.FACTOR,
         variable=settings.VARIABLE,
     )
+    # The case is loaded on every point of HRRR's grid, and thinned here.
+    scalar = scalar.grid_subsample(settings.FACTOR)
+    wind = wind.grid_subsample(settings.FACTOR)
     n_times, n_y, n_x = scalar.points.grid
     n_points = len(scalar.values)
     speed = wind.speed()
