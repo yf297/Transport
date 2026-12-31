@@ -1,11 +1,12 @@
-"""Fit the transport model to the HRRR cases, and save the fit.
+"""Fit the transport model to the cases, and save the fit.
 
-    python examples/hrrr/fit_transport.py
+    python examples/weather/fit_transport.py
 
 The cases and every setting are in settings.py. Every case is fit with the settings. If
 `settings.PURE`, it is fit again with the lengthscale of time fixed at infinity, the pure
-transport model. The fit goes to results/hrrr: the settings it was made with and the
-fitted values of each case in transport.json, and the estimated winds in transport.pt.
+transport model. The fit goes to the data's folder of results/: the settings it was made
+with and the fitted values of each case in transport.json, and the estimated winds in
+transport.pt.
 
 Nothing is written into the paper here. `transport_results.py` writes the table of the
 fits and draws the figure of the estimate from the saved fit, and `comparison.py`
@@ -80,7 +81,7 @@ def fit():
             pure_estimates[key] = pure_estimate.values
         cases.append(fitted)
 
-    # The estimated wind of each case at the points of its HRRR wind, in their order.
+    # The estimated wind of each case at the points of its wind, in their order.
     saved = {"estimates": estimates, "pure_estimates": pure_estimates}
     shared.save_fit("transport", shared.transport_settings(), cases, saved)
 

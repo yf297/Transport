@@ -9,14 +9,15 @@ resolve from this folder.
 The drift model of Sahoo, Guinness and Reich, a baseline for the transport model.
 
 - `drift.py` was `transport/baselines/drift.py`, exported as `transport.Drift`.
-- `fit_drift.py` was `examples/hrrr/fit_drift.py`.
-- `comparison.py` is `examples/hrrr/comparison.py` as it was with the drift model: the
+- `fit_drift.py` was `fit_drift.py` in the example's folder, `examples/hrrr/` at the time
+  and `examples/weather/` now.
+- `comparison.py` is the example's `comparison.py` as it was with the drift model: the
   `--drift` flag, `drift_methods`, and the drift lanes and legend of the figure.
 
 To bring it back, move the two files to where they were, add
 `from .baselines.drift import Drift` to `transport/__init__.py`, and put these back.
 
-In `examples/hrrr/settings.py`:
+In the example's `settings.py`:
 
 ```python
 # Every window is fit, and smoothed with every bandwidth.
@@ -30,7 +31,7 @@ DRIFT = {
 }
 ```
 
-In `examples/hrrr/shared.py`:
+In the example's `shared.py`:
 
 ```python
 def drift_settings():

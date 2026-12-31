@@ -1,17 +1,18 @@
-"""Draw the cases of the HRRR example and write their table, without fitting anything.
+"""Draw the cases of the weather example and write their table, without fitting anything.
 
-    python examples/hrrr/cases.py
+    python examples/weather/cases.py
 
 The cases are those of settings.py. Each is loaded, and the figure of the cases
-(cases.pdf) and their table (cases_table.tex) go to paper/generated/hrrr. The table is
-also printed, with the place, the RMS wind and the maximum wind speed of each case, so that
-a day can be judged before it is fit. This needs no GPU and no saved fit.
+(cases.pdf) and their table (cases_table.tex) go to the data's folder of paper/generated.
+The table is also printed, with the place, the RMS wind and the maximum wind speed of each
+case, so that a day can be judged before it is fit. This needs no GPU and no saved fit.
 """
 
 import sys
 
 import matplotlib
 import matplotlib.pyplot as plt
+import numpy as np
 
 import settings
 import shared
@@ -45,7 +46,7 @@ def describe(case, wind):
         "place": case.get("place"),
         "center": list(case["center"]),
         "date": case["date"],
-        "level": case["level"],
+        "level": shared.level_label(case),
         "first_time": points.time_label(times[0]).replace(" UTC", ""),
         "last_time": points.time_label(times[-1]).replace(" UTC", ""),
         "rms": speed.rms(),
@@ -58,7 +59,7 @@ def cases_table(summaries):
 
     The wind is given by its RMS and its maximum speed.
     """
-    head = ["Center", "Date", "Time (UTC)", "Level (mb)", "RMS", "Max"]
+    head = ["Center", "Date", "Time (UTC)", "Level", "RMS", "Max"]
     align = "lllrrr"
     rows = []
     for s in summaries:
@@ -66,7 +67,7 @@ def cases_table(summaries):
             degrees(s["center"]),
             s["date"],
             f"{s['first_time']}--{s['last_time']}",
-            f"{s['level']}",
+            s["level"],
             f"{s['rms']:.1f}",
             f"{s['maximum']:.1f}",
         ]
@@ -88,7 +89,7 @@ def print_cases_table(summaries):
             f"({center[0]:g}, {center[1]:g})",
             s["date"],
             f"{s['first_time']}-{s['last_time']}",
-            f"{s['level']}",
+            s["level"],
             f"{s['rms']:.2f}",
             f"{s['maximum']:.2f}",
         ]
@@ -105,24 +106,27 @@ def shown(items):
 
 
 def figure_cases(labels, scalars, winds):
-    """Draw Figure 1: one row per case, the scalar at three images and the HRRR wind.
+    """Draw Figure 1: one row per case, the scalar at three images and the data's wind.
 
-    `labels`, `scalars` and `winds` hold the name, the scalar and the HRRR wind of each
-    case drawn. The scalar is drawn at the first, the middle and the last image, and the
-    HRRR wind at the middle image. A key above the first HRRR wind gives the length of the
-    arrows. Return the figure.
+    `labels`, `scalars` and `winds` hold the name, the scalar and the wind of each case
+    drawn. The scalar is drawn at the first, the middle and the last image, and the wind
+    at the middle image. A key above the first wind gives the length of the arrows.
+    Return the figure.
     """
     rows = len(scalars)
     columns = 4
     with matplotlib.rc_context(plot.STYLE):
-        fig, axes = plt.subplots(
-            rows,
-            columns,
+        fig = plt.figure(
             figsize=(plot.PANEL_WIDTH * columns, plot.PANEL_HEIGHT * rows),
-            squeeze=False,
             layout="constrained",
-            subplot_kw={"projection": scalars[0].points.proj},
         )
+        # Each row is drawn in the projection of its own case.
+        grid = fig.add_gridspec(rows, columns)
+        axes = np.empty((rows, columns), dtype=object)
+        for row in range(rows):
+            for column in range(columns):
+                proj = plot.map_projection(scalars[row].points)
+                axes[row, column] = fig.add_subplot(grid[row, column], projection=proj)
         for row in range(rows):
             scalar = scalars[row]
             wind = winds[row]
@@ -153,7 +157,7 @@ def figure_cases(labels, scalars, winds):
         # The name of the column of arrows, in bold above the first row. The gap, in
         # points, leaves room for the line with the time.
         axes[0, 3].set_title(
-            "HRRR wind",
+            f"{shared.DATA_NAME} wind",
             fontsize=plot.STYLE["font.size"],
             fontweight="semibold",
             pad=14,

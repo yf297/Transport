@@ -1,24 +1,28 @@
-"""Settings of the HRRR example."""
+"""Settings of the weather example: HRRR forecasts, or the GEOS-5 Nature Run."""
 
 # ----------------------------------------------------------------------------- data
 # After a change here, run `cases.py` and every fit script.
 
+# "hrrr" (3 km, an image every hour, dates since 2014) or "g5nr" (7 km, an image every
+# half hour, dates from 2005-05-15 to 2007-06-16).
+DATA = "hrrr"
 # Side of each region, in km.
 SIDE = 1500
 # Hours after the first image.
 HOURS = 4
-# Hours from the start of the HRRR run to the first image. LEAD + HOURS is at most 18.
+# HRRR only: hours from the start of the run to the first image. LEAD + HOURS is at most 18.
 LEAD = 3
-# Keep every FACTOR-th point of HRRR's 3 km grid.
+# Keep every FACTOR-th grid point.
 FACTOR = 1
-# "water_vapor" or "dewpoint".
+# "water_vapor" or, with HRRR, "dewpoint".
 VARIABLE = "dewpoint"
 
-# `center` is (longitude, latitude), `hour` is in UTC and `level` is in mb.
+# `center` is (longitude, latitude) and `hour` is in UTC. `level` is in mb with HRRR, and
+# a model level with the Nature Run, from 1 at the top of the atmosphere to 72 at the
+# surface.
 CASES = [
-    {"place": "Carolina", "center": (-85, 32), "date": "2024-09-18", "hour": 6, "level": 350},
-    {"place": "Carolina", "center": (-85, 32), "date": "2024-09-18", "hour": 6, "level": 500},
-    {"place": "Carolina", "center": (-85, 32), "date": "2024-09-18", "hour": 6, "level": 750},
+    {"place": "Carolina", "center": (-81, 32), "date": "2024-09-17", "hour": 6, "level": 400},
+    {"place": "Carolina", "center": (-81, 32), "date": "2024-09-18", "hour": 6, "level": 400},
 
 ]
 # The cases drawn in the figure of the cases.
@@ -39,8 +43,8 @@ MODEL = {
 PURE = False
 FIT = {
     # None fits all the points at every step.
-    "spatial_batch_size": 600,
-    "max_steps": 625,
+    "spatial_batch_size": 625,
+    "max_steps": 600,
     "lr_flow": 0.004,
     "lr_space": 0.003,
     "lr_variance": 0.04,

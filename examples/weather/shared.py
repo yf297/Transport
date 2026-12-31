@@ -1,6 +1,8 @@
-"""What the scripts of the HRRR example share: the cases, the saved fits and the tables.
+"""What the scripts of the weather example share: the cases, the saved fits and the tables.
 
-A fit script saves its fit in results/hrrr as two files, such as transport.json and
+The data are those of `settings.DATA`, HRRR or the Nature Run, and its name is the folder
+of the saved fits and of the figures and tables. A fit script saves its fit in that
+folder of results/ as two files, such as transport.json and
 transport.pt. The first holds the time of the fit, the settings it was made with and what
 it found for each case. The second holds the estimated winds. A script that reads a saved
 fit stops if those settings are no longer the ones in settings.py, so every table and
@@ -18,12 +20,14 @@ import settings
 import transport
 
 REPO = Path(__file__).resolve().parents[2]
-RESULTS = REPO / "results" / "hrrr"
-GENERATED = REPO / "paper" / "generated" / "hrrr"
+RESULTS = REPO / "results" / settings.DATA
+GENERATED = REPO / "paper" / "generated" / settings.DATA
 
-# The name of each scalar in a figure.
+# The name of the data in a figure, and of each scalar.
+DATA_NAMES = {"hrrr": "HRRR", "g5nr": "Nature Run"}
+DATA_NAME = DATA_NAMES[settings.DATA]
 SCALAR_NAMES = {"water_vapor": "water vapor", "dewpoint": "dew point"}
-HEADER = "% Written by the scripts in examples/hrrr. Do not edit: run them again.\n"
+HEADER = "% Written by the scripts in examples/weather. Do not edit: run them again.\n"
 # The transport model is this bright orange: the arrows of its estimate, and its dot in the
 # figure of the comparison.
 TRANSPORT_COLOR = "#ff8c1a"
@@ -32,9 +36,17 @@ TRANSPORT_COLOR = "#ff8c1a"
 # ----------------------------------------------------------------------------- cases
 
 
+def level_label(case):
+    """Return a case's level, as in 500 mb with HRRR or level 50 with the Nature Run."""
+    if settings.DATA == "hrrr":
+        return f"{case['level']} mb"
+    return f"level {case['level']}"
+
+
 def case_key(case):
     """Return a case's name in messages, as in michigan_2024-05-20_12utc_500mb."""
-    key = f"{case['date']}_{case['hour']:02d}utc_{case['level']}mb"
+    level = level_label(case).replace(" ", "")
+    key = f"{case['date']}_{case['hour']:02d}utc_{level}"
     if case.get("place"):
         place = case["place"].lower().replace(" ", "_")
         key = f"{place}_{key}"
@@ -43,7 +55,7 @@ def case_key(case):
 
 def case_label(case):
     """Return a case's name in tables and figures, as in 2024-05-20 12 UTC, 500 mb."""
-    return f"{case['date']} {case['hour']:02d} UTC, {case['level']} mb"
+    return f"{case['date']} {case['hour']:02d} UTC, {level_label(case)}"
 
 
 def case_labels():
@@ -55,16 +67,27 @@ def load_case(case):
     """Load the scalar and the wind of one case, and print its size and how fast the wind is."""
     name = case_key(case)
     side = case.get("side", settings.SIDE)
-    scalar, wind = transport.hrrr.load(
-        date=f"{case['date']} {case['hour']:02d}:00",
-        lead=settings.LEAD,
-        hours=settings.HOURS,
-        level=case["level"],
-        center=case["center"],
-        side=side,
-        variable=settings.VARIABLE,
-    )
-    # The case is loaded on every point of HRRR's grid, and thinned here.
+    date = f"{case['date']} {case['hour']:02d}:00"
+    if settings.DATA == "hrrr":
+        scalar, wind = transport.hrrr.load(
+            date=date,
+            lead=settings.LEAD,
+            hours=settings.HOURS,
+            level=case["level"],
+            center=case["center"],
+            side=side,
+            variable=settings.VARIABLE,
+        )
+    else:
+        scalar, wind = transport.g5nr.load(
+            date=date,
+            hours=settings.HOURS,
+            level=case["level"],
+            center=case["center"],
+            side=side,
+            variable=settings.VARIABLE,
+        )
+    # The case is loaded on every point of the data's grid, and thinned here.
     scalar = scalar.grid_subsample(settings.FACTOR)
     wind = wind.grid_subsample(settings.FACTOR)
     n_times, n_y, n_x = scalar.points.grid
@@ -103,6 +126,7 @@ def data_settings():
         }
         cases.append(described)
     return {
+        "DATA": settings.DATA,
         "HOURS": settings.HOURS,
         "LEAD": settings.LEAD,
         "FACTOR": settings.FACTOR,
@@ -134,7 +158,7 @@ def optical_flow_settings():
 
 
 def save_fit(name, chosen, cases, estimates):
-    """Save a fit in results/hrrr, as `name`.json and `name`.pt.
+    """Save a fit in the data's folder of results/, as `name`.json and `name`.pt.
 
     `chosen` holds the settings the fit was made with, `cases` what it found for each
     case, in the order of the cases, and `estimates` its estimated winds.

@@ -1,12 +1,12 @@
 """Write the table of the transport fits and draw the figure of the estimate, from the saved fit.
 
-    python examples/hrrr/transport_results.py
+    python examples/weather/transport_results.py
 
-Nothing is fit here. The fit is the one `fit_transport.py` saved in results/hrrr, and the
-script stops if there is none, or if it was not made with the settings in settings.py.
-Each case is loaded again for its HRRR wind, which gives the RMSE of the saved estimate.
-The table of the fits (fit_table.tex) and the figure of the estimate (estimate.pdf) go to
-paper/generated/hrrr. This needs no GPU.
+Nothing is fit here. The fit is the one `fit_transport.py` saved in the data's folder of
+results/, and the script stops if there is none, or if it was not made with the settings
+in settings.py. Each case is loaded again for its wind, which gives the RMSE of the saved
+estimate. The table of the fits (fit_table.tex) and the figure of the estimate
+(estimate.pdf) go to the data's folder of paper/generated. This needs no GPU.
 """
 
 import matplotlib
@@ -109,23 +109,23 @@ def rms_at_images(speed):
 def figure_estimate(labels, winds, estimates, pure_estimates):
     """Draw Figure 2: the estimate of each case at its middle image, and its RMSE at every image.
 
-    `labels`, `winds`, `estimates` and `pure_estimates` hold the name, the HRRR wind, the
+    `labels`, `winds`, `estimates` and `pure_estimates` hold the name, the data's wind, the
     estimate and the estimate of the pure transport model of each case drawn. A case is
     one column.
 
-    The first row draws the estimate at the middle image, under its time, as the HRRR wind
+    The first row draws the estimate at the middle image, under its time, as the data's wind
     is drawn in Figure 1 but in orange. Its arrows are at the places of those of Figure 1,
     and a key above the first panel gives their length.
 
     The second row draws the RMSE of the estimate at every image. The RMSE of the pure
     transport model is a dashed line, and `pure_estimates` is None when that model was not
-    fit. A gray line is the RMS of the HRRR wind at every image. A ring marks the middle
+    fit. A gray line is the RMS of the data's wind at every image. A ring marks the middle
     image on every line. The panels share one axis, and the legend is below them, clear of
     the lines. Return the figure.
     """
     columns = len(winds)
 
-    # The RMS of each case's HRRR wind at each image, and the RMSE of its two estimates.
+    # The RMS of each case's wind at each image, and the RMSE of its two estimates.
     wind_curves = []
     curves = []
     for wind, estimate in zip(winds, estimates):
@@ -152,7 +152,7 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
             times = points.T.unique().tolist()
             middle = len(times) // 2
 
-            ax = fig.add_subplot(grid[0, col], projection=points.proj)
+            ax = fig.add_subplot(grid[0, col], projection=plot.map_projection(points))
             extent = plot.map_extent(winds[col])
             arrows = plot.draw_velocity(
                 ax,
@@ -187,7 +187,7 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
                 color=RMS_LINE_COLOR,
                 linewidth=1.3,
                 marker=".",
-                label="RMS of the HRRR wind",
+                label=f"RMS of the {shared.DATA_NAME} wind",
             )
             if pure_estimates is not None:
                 ax.plot(

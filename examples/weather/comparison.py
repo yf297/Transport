@@ -1,16 +1,17 @@
-"""Draw the figure of the comparison of the methods on the HRRR cases, from the saved fits.
+"""Draw the figure of the comparison of the methods on the cases, from the saved fits.
 
-    python examples/hrrr/comparison.py
+    python examples/weather/comparison.py
 
 Nothing is fit here. The fits are those `fit_transport.py` and `fit_optical_flow.py` saved
-in results/hrrr. The script stops if one is missing, or if one was not made with the
-settings in settings.py, so the fits compared are all of the same cases and the same seed.
+in the data's folder of results/. The script stops if one is missing, or if one was not
+made with the settings in settings.py, so the fits compared are all of the same cases and
+the same seed.
 
 The methods are compared on the common set of each case, the points where optical flow
 has an estimate: every grid point of every image but the first.
 
 TV-L1 has one RMSE for each attachment. All are drawn. The figure (comparison.pdf) goes to
-paper/generated/hrrr. This needs no GPU.
+the data's folder of paper/generated. This needs no GPU.
 """
 
 import matplotlib
@@ -45,7 +46,7 @@ def optical_flow_method(key, estimates, later, truth):
     """Return TV-L1 in one case, with its RMSE on the common set for each attachment.
 
     `estimates (n_attachments, N, 2)` holds the saved estimate of each attachment at the
-    points `later`, and `truth` the HRRR wind on the common set.
+    points `later`, and `truth` the data's wind on the common set.
     """
     attachments = sorted(settings.OPTICAL_FLOW["attachments"])
     rmses = []
@@ -110,7 +111,7 @@ def figure_comparison(labels, summaries, units):
     """Draw the figure of the comparison: the RMSE of every method, one block per case.
 
     `labels` and `summaries` hold the name and the comparison of each case, and `units`
-    those of the wind. The blocks are sorted by the RMS of the HRRR wind on the common
+    those of the wind. The blocks are sorted by the RMS of the data's wind on the common
     set, the largest at the top. That RMS is written beside the block. A block has one
     lane for each method: the transport model, then TV-L1. A lane has one dot at the RMSE
     of each setting of its method. The dots of TV-L1 darken as the attachment grows. The

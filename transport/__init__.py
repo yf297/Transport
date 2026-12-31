@@ -2,7 +2,7 @@
 
 from . import plot
 from .baselines.optical_flow import OpticalFlow
-from .loaders import hrrr
+from .loaders import g5nr, hrrr
 from .model.fit import fit_scalar
 from .model.gp import TransportGP
 from .model.neural import NeuralFlow, NeuralWarp
