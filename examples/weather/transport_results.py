@@ -307,15 +307,16 @@ def figure_covariance(labels, scalars, gps):
     case drawn. A case is one column.
 
     The first row draws the standard deviation of the scalar at the first image, as an
-    image on the map with its own color scale, under the time. The second row draws the
-    warp as a deformation grid: a regular grid over the region, drawn where the warp takes
-    it once its uniform stretch is taken out, under the two lengthscales that stretch
-    gives. Return the figure.
+    image on the map with its own color scale below it, under the time. The second row
+    draws the warp as a deformation grid: a regular grid over the region, drawn where the
+    warp takes it once its uniform stretch is taken out, under the two lengthscales that
+    stretch gives. Return the figure.
     """
     columns = len(scalars)
     with matplotlib.rc_context(plot.STYLE):
         fig = plt.figure(
-            figsize=(plot.PANEL_WIDTH * columns, 2 * plot.PANEL_HEIGHT),
+            # Two rows of panels, and a little more for the color scales below the first.
+            figsize=(plot.PANEL_WIDTH * columns, 2.3 * plot.PANEL_HEIGHT),
             layout="constrained",
         )
         grid = fig.add_gridspec(2, columns)
@@ -333,7 +334,15 @@ def figure_covariance(labels, scalars, gps):
             sd = standard_deviation(gp, scalar)
             scale = plot.color_scale(sd)
             plot.draw_scalar(axes[0, col], sd, times[0], extent, scale)
-            colorbar = fig.colorbar(scale, ax=axes[0, col], shrink=0.8, extend="both")
+            # Below the map: beside it, with its label, it would take a third of the
+            # column from the maps of both rows.
+            colorbar = fig.colorbar(
+                scale,
+                ax=axes[0, col],
+                location="bottom",
+                shrink=0.8,
+                extend="both",
+            )
             colorbar.set_label(f"Standard deviation ({scalar.units})")
             # The case's name, in bold on two lines as in Figure 1. The gap, in points,
             # leaves room for the line with the time.
@@ -344,12 +353,14 @@ def figure_covariance(labels, scalars, gps):
                 pad=14,
             )
 
+            # The label is kept short: the layout keeps it within the column, and a long
+            # one would narrow the maps of both rows to make room.
             lengthscales, lines = warp_grid(gp, scalar)
-            label = f"Warp, lengthscales {lengthscales[0]:.3g} and {lengthscales[1]:.3g}"
+            label = f"Warp, {lengthscales[0]:.3g} and {lengthscales[1]:.3g}"
             if scalar.points.length_units == "m":
                 short = lengthscales[0] / transport.KM
                 long = lengthscales[1] / transport.KM
-                label = f"Warp, lengthscales {short:.0f} and {long:.0f} km"
+                label = f"Warp, {short:.0f} and {long:.0f} km"
             plot.draw_grid(axes[1, col], scalar.points, label, extent, lines)
         # Labels only on the outer edges.
         for ax in axes[0]:

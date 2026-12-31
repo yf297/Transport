@@ -89,6 +89,21 @@ def draw_dots(ax, lane, values, colors):
         )
 
 
+def draw_value(ax, lane, value):
+    """Write a dot's RMSE just left of it, where no other dot of its lane can be."""
+    ax.annotate(
+        f"{value:.2f}",
+        (value, lane),
+        xytext=(-5, 0),
+        textcoords="offset points",
+        ha="right",
+        va="center",
+        color=NOTE_COLOR,
+        fontsize=plot.STYLE["xtick.labelsize"],
+        zorder=3,
+    )
+
+
 def draw_legend(fig, title, place, colors, names):
     """Draw a legend under the blocks, with a dot of each color beside its name."""
     handles = []
@@ -117,8 +132,9 @@ def figure_comparison(labels, summaries, units):
     those of the wind. The blocks are sorted by the RMS of the data's wind on the common
     set, the largest at the top. That RMS is written beside the block. A block has one
     lane for each method: the transport model, then TV-L1. A lane has one dot at the RMSE
-    of each setting of its method. The dots of TV-L1 darken as the attachment grows. The
-    blocks share one axis, which starts at zero. Return the figure.
+    of each setting of its method, and the smallest RMSE of the lane is written left of its
+    dot. The dots of TV-L1 darken as the attachment grows. The blocks share one axis, which
+    starts at zero. Return the figure.
     """
     n_cases = len(summaries)
     n_lanes = len(summaries[0]["methods"])
@@ -151,6 +167,8 @@ def figure_comparison(labels, summaries, units):
                     names.append("TV-L1")
                     colors = shades(OPTICAL_FLOW_COLORS, len(values))
                     draw_dots(ax, lane, values, colors)
+                # The transport model's RMSE, and the best of TV-L1's, as numbers.
+                draw_value(ax, lane, min(values))
             ax.set_yticks(range(len(methods)), names)
             # The first lane is at the top.
             ax.set_ylim(len(methods) - 0.5, -0.5)
