@@ -56,13 +56,11 @@ def fit_table(summaries):
     head = [
         "Case",
         "$\\hat l_0$",
-        "$\\hat{\\tilde l}$",
-        "$\\hat{\\tilde l}_0$",
         "$\\hat\\tau^2$",
         "RMS",
         "RMSE",
     ]
-    align = "lcccccc"
+    align = "lcccc"
 
     rows = []
     for i, s in enumerate(summaries):
@@ -80,8 +78,6 @@ def fit_table(summaries):
         cells = [
             s["label"],
             f"{s['time_lengthscale_hours']:.1f}",
-            f"{s['rough_lengthscale_km']:.0f}",
-            f"{s['rough_time_lengthscale_hours']:.1f}",
             power_of_ten(s["noise_variance"]),
             f"{s['rms']:.2f}",
             rmse,
@@ -91,8 +87,6 @@ def fit_table(summaries):
             continue
         cells = [
             "",
-            "$\\infty$",
-            f"{pure['rough_lengthscale_km']:.0f}",
             "$\\infty$",
             power_of_ten(pure["noise_variance"]),
             "",
@@ -388,18 +382,12 @@ def results():
         key = fitted["key"]
         scalar, wind = samples[key]
         # The case's model, as settings.py builds it, with its fitted parameters.
-        gp = shared.build_model(
-            scalar,
-            settings.MODEL["time_lengthscale_hours"],
-            settings.MODEL["rough_time_lengthscale_hours"],
-        )
+        gp = shared.build_model(scalar, settings.MODEL["time_lengthscale_hours"])
         gp.load_state_dict(saved["models"][key])
         estimate = transport.VelocitySample(wind.points, saved["estimates"][key], wind.units)
         summary = {
             "label": label,
             "time_lengthscale_hours": fitted["time_lengthscale_hours"],
-            "rough_lengthscale_km": fitted["rough_lengthscale_km"],
-            "rough_time_lengthscale_hours": fitted["rough_time_lengthscale_hours"],
             "noise_variance": fitted["noise_variance"],
             "rms": wind.speed().rms(),
             "rmse": shared.rmse(estimate, wind),
@@ -408,7 +396,6 @@ def results():
             pure_values = saved["pure_estimates"][key]
             pure_estimate = transport.VelocitySample(wind.points, pure_values, wind.units)
             summary["pure"] = {
-                "rough_lengthscale_km": fitted["pure"]["rough_lengthscale_km"],
                 "noise_variance": fitted["pure"]["noise_variance"],
                 "rmse": shared.rmse(pure_estimate, wind),
             }

@@ -24,16 +24,16 @@ import transport
 from transport import HOUR
 
 
-def fit_transport(scalar, wind, time_lengthscale_hours, rough_time_lengthscale_hours):
-    """Fit the transport model to one case, starting from these lengthscales of time.
+def fit_transport(scalar, wind, time_lengthscale_hours):
+    """Fit the transport model to one case, starting from this lengthscale of time.
 
-    An infinite lengthscale of time stays infinite. With both infinite this is the pure
-    transport model, in which the scalar does not change along a trajectory. Return
-    (gp, estimate, fitted): the fitted model, the estimated wind at the points of `wind`,
-    and the fitted values of the covariance.
+    An infinite lengthscale of time stays infinite. That is the pure transport model, in
+    which the scalar does not change along a trajectory. Return (gp, estimate, fitted): the
+    fitted model, the estimated wind at the points of `wind`, and the fitted values of the
+    covariance.
     """
     torch.manual_seed(settings.SEED)
-    gp = shared.build_model(scalar, time_lengthscale_hours, rough_time_lengthscale_hours)
+    gp = shared.build_model(scalar, time_lengthscale_hours)
     transport.fit_scalar(gp, scalar, reference=wind, device=settings.DEVICE, **settings.FIT)
     # The estimate at every point takes a while on the CPU, where the fit left the model.
     gp.flow.to(settings.DEVICE)
@@ -42,8 +42,6 @@ def fit_transport(scalar, wind, time_lengthscale_hours, rough_time_lengthscale_h
 
     fitted = {
         "time_lengthscale_hours": gp.time_lengthscale / HOUR,
-        "rough_lengthscale_km": gp.rough_lengthscale / transport.KM,
-        "rough_time_lengthscale_hours": gp.rough_time_lengthscale / HOUR,
         "noise_variance": gp.noise_variance,
     }
     return gp, estimate, fitted
@@ -62,21 +60,16 @@ def fit():
         print(f"\n{key}: transport model", flush=True)
         # `fit_transport` sets the seed, so a fit depends on no fit before it, and the two
         # fits of a case start from the same flow.
-        gp, estimate, fitted = fit_transport(
-            scalar,
-            wind,
-            settings.MODEL["time_lengthscale_hours"],
-            settings.MODEL["rough_time_lengthscale_hours"],
-        )
+        time_lengthscale_hours = settings.MODEL["time_lengthscale_hours"]
+        gp, estimate, fitted = fit_transport(scalar, wind, time_lengthscale_hours)
         fitted["key"] = key
         models[key] = gp.state_dict()
         estimates[key] = estimate.values
         if settings.PURE:
             print("Pure transport model", flush=True)
-            pure_gp, pure_estimate, pure = fit_transport(scalar, wind, math.inf, math.inf)
-            # Its lengthscales of time are infinite, which a JSON file cannot hold.
+            pure_gp, pure_estimate, pure = fit_transport(scalar, wind, math.inf)
+            # Its lengthscale of time is infinite, which a JSON file cannot hold.
             del pure["time_lengthscale_hours"]
-            del pure["rough_time_lengthscale_hours"]
             fitted["pure"] = pure
             pure_estimates[key] = pure_estimate.values
         cases.append(fitted)

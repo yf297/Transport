@@ -23,7 +23,7 @@ HRRR = {
     "lead": 3,
     "variable": "dewpoint",
     "cases": [
-        {"place": "Carolina", "center": (-84, 35), "date": "2024-09-18", "hour": 6, "level": 500},
+       # {"place": "Carolina", "center": (-84, 35), "date": "2024-09-18", "hour": 6, "level": 500},
         {"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 850},
     ],
 }
@@ -54,15 +54,9 @@ FIGURE_CASES = list(range(len(CASES)))
 FLOW = {"hidden": 16, "depth": 2, "n_blocks": 6}
 WARP = {"hidden": 8, "depth": 1, "n_blocks": 4}
 SCALE = {"hidden": 32, "depth": 1}
-RATIO = {"hidden": 32, "depth": 1}
 MODEL = {
-    "smoothness": 1.5,
+    "smoothness": 0.5,
     "time_lengthscale_hours": 12,
-    # The rough component: its starting variance as a fraction of the smooth one, and its
-    # starting lengthscales.
-    "rough_fraction": 0.1,
-    "rough_lengthscale_km": 50,
-    "rough_time_lengthscale_hours": 4,
     # Starting noise variance, as a fraction of the variance.
     "noise_fraction": 0.05,
 }
@@ -73,11 +67,11 @@ FIT = {
     # afresh in each. None fits all the points at every step.
     "batch_size": 8000,
     "steps": 400,
-    "lr_flow": 0.008,
+    "lr_flow": 0.005,
     "lr_warp": 0.004,
     "lr_scale": 0.04,
     "lr_noise": 0.04,
-    "lr_lengthscales": 0.02,
+    "lr_time": 0.04,
     "log_every": 50,
 }
 

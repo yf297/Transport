@@ -64,3 +64,11 @@ Lipschitz constant of g is below 1. Replaced by affine couplings and twists with
 
 To bring it back, put them in `transport/model/neural.py` in place of `FlowBlock`,
 `FlowCoupling` and `FlowTwist`, and have `NeuralFlow` build `ResidualBlock(hidden, depth)`.
+
+## rough component
+
+A second, rough process in the covariance, tried on 2026-12-31 and taken out the same
+day: the scalar was s(a) (f + r(a) g + noise), with g a Matérn of smoothness 1/2 on the
+unwarped labels, with its own lengthscales of space and time, and r(a) a network like the
+scale. It lives in commit `8f2ae03`, across `transport/model/gp.py`,
+`transport/model/fit.py` and the weather example, and is not kept as a file here.

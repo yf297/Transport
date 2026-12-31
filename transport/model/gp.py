@@ -4,36 +4,25 @@ import math
 
 import gpytorch
 import torch
-from linear_operator.operators import DenseLinearOperator
 from torch import nn
-
-# The smoothness of the rough component.
-_ROUGH_SMOOTHNESS = 0.5
 
 
 class TransportGP(gpytorch.Module):
-    """GP of a scalar carried by a flow, with a smooth and a rough component.
+    """GP of a scalar whose covariance is a Matérn kernel on the flow's output.
 
     The flow takes (t, x) to a, a label that a parcel keeps as it moves, the warp takes a
-    to phi(a), the scale takes a to s(a) and the ratio takes a to r(a). The scalar is
+    to phi(a), and the scale takes a to s(a). The scalar is s(a) times a process of unit
+    scale: a GP whose covariance is the kernel at (t, phi(a)), plus independent noise of
+    variance tau^2 at every point. So the standard deviations of the scalar and of its
+    noise both vary with s(a), which is constant along a trajectory, and the noise is the
+    same fraction of the signal everywhere.
 
-        s(a) (f + r(a) g + noise),
-
-    where f is a GP whose covariance is a Matérn kernel of `smoothness` at (t, phi(a)), g
-    is an independent GP whose covariance is a Matérn kernel of smoothness 1/2 at (t, a),
-    the rough component, and the noise is independent at every point, with variance
-    tau^2. So the standard deviations of the scalar and of its noise both vary with s(a),
-    the noise is the same fraction of the smooth signal everywhere, and the rough signal
-    is r(a) of it. Both vary along a, so they are constant along a trajectory.
-
-    The kernel of f has lengthscale 1 in model units, which the warp sets. The kernel of g
-    has lengthscale `rough_lengthscale` in space and `rough_time_lengthscale` in time, and
-    that of f has `time_lengthscale` in time; the three are trained.
+    The lengthscale of the kernel is 1 in model units, and is not trained.
 
     The arguments are in the units of the data. `smoothness` (0.5, 1.5 or 2.5) and `mean`
     stay fixed. `variance` sets the model units of the scalar, in which the scale starts
-    at 1, and the ratio starts at the square root of `rough_fraction`. The others are
-    starting values that the fit trains, and the properties return their current values.
+    at 1. The others are starting values that the fit trains, and the properties return
+    their current values.
     """
 
     def __init__(
@@ -41,14 +30,10 @@ class TransportGP(gpytorch.Module):
         flow,
         warp,
         scale,
-        ratio,
         smoothness,
         mean,
         variance,
         time_lengthscale,
-        rough_fraction,
-        rough_lengthscale,
-        rough_time_lengthscale,
         noise_variance,
     ):
         super().__init__()
@@ -56,29 +41,17 @@ class TransportGP(gpytorch.Module):
         self.flow = flow
         self.warp = warp
         self.scale = scale
-        self.ratio = ratio
 
         self.mean = mean
         self.sd = math.sqrt(variance)
-        self.log_ratio_start = 0.5 * math.log(rough_fraction)
 
-        time_scale = flow.scaling.time_scale.item()
-        length_scale = flow.scaling.length_scale.item()
-        start = math.log(time_lengthscale / time_scale)
-        self.log_time_lengthscale = nn.Parameter(torch.tensor(start))
-        start = math.log(rough_lengthscale / length_scale)
-        self.log_rough_lengthscale = nn.Parameter(torch.tensor(start))
-        start = math.log(rough_time_lengthscale / time_scale)
-        self.log_rough_time_lengthscale = nn.Parameter(torch.tensor(start))
+        start = time_lengthscale / flow.scaling.time_scale.item()
+        self.log_time_lengthscale = nn.Parameter(torch.tensor(math.log(start)))
 
-        # The kernels have lengthscale 1: the warp and the lengthscales above scale the
-        # coordinates they see.
         self.covar_module = gpytorch.kernels.MaternKernel(nu=smoothness)
         self.covar_module.lengthscale = 1.0
+        # The warp sets the scale of the labels, so the lengthscale stays fixed.
         self.covar_module.raw_lengthscale.requires_grad_(False)
-        self.rough_module = gpytorch.kernels.MaternKernel(nu=_ROUGH_SMOOTHNESS)
-        self.rough_module.lengthscale = 1.0
-        self.rough_module.raw_lengthscale.requires_grad_(False)
         self.likelihood.noise = noise_variance / variance
         self.mean_module = gpytorch.means.ZeroMean()
 
@@ -86,16 +59,6 @@ class TransportGP(gpytorch.Module):
     def time_lengthscale(self):
         """The lengthscale of time, in the time units of the points."""
         return self.log_time_lengthscale.exp().item() * self.flow.scaling.time_scale.item()
-
-    @property
-    def rough_lengthscale(self):
-        """The lengthscale of the rough component in space, in the length units of the points."""
-        return self.log_rough_lengthscale.exp().item() * self.flow.scaling.length_scale.item()
-
-    @property
-    def rough_time_lengthscale(self):
-        """The lengthscale of the rough component in time, in the time units of the points."""
-        return self.log_rough_time_lengthscale.exp().item() * self.flow.scaling.time_scale.item()
 
     @property
     def noise_variance(self):
@@ -119,41 +82,19 @@ class TransportGP(gpytorch.Module):
         with torch.no_grad():
             return torch.exp(self.log_scale(TXY)) * self.sd
 
-    def log_ratio(self, label):
-        """Return the log of the ratio `(N,)` of the rough signal to the smooth, at labels."""
-        return self.log_ratio_start + self.ratio(label)
-
-    def rough_ratio(self, TXY):
-        """Return the ratio `(N,)` of the rough signal to the smooth at `TXY (N, 3)`.
-
-        `TXY` is in model units, as `forward` takes it.
-        """
-        with torch.no_grad():
-            label = self.flow(TXY)
-            return torch.exp(self.log_ratio(label))
-
     def forward(self, TXY):
         """Return the prior distribution of the unit-scale process at `TXY (N, 3)`.
 
-        That is the standardized scalar divided by its scale, without its noise: the smooth
-        component plus the ratio times the rough one.
+        That is the standardized scalar divided by its scale, without its noise.
         """
         label = self.flow(TXY)
         warped = self.warp(label)
         time = TXY[:, :1] * torch.exp(-self.log_time_lengthscale)
         lagrangian = torch.cat((time, warped), dim=-1)
-        rough_time = TXY[:, :1] * torch.exp(-self.log_rough_time_lengthscale)
-        rough_label = label * torch.exp(-self.log_rough_lengthscale)
-        rough_lagrangian = torch.cat((rough_time, rough_label), dim=-1)
-        ratio = torch.exp(self.log_ratio(label))
         mean = self.mean_module(lagrangian)
-        # The smooth covariance stays lazy, so GPyTorch computes it once the noise is added.
-        # The rough one is formed, to be scaled by the ratio at each of the two points, and
-        # wrapped so that the sum stays lazy.
+        # GPyTorch only computes this covariance once the noise is added to it.
         covariance = self.covar_module(lagrangian)
-        rough = self.rough_module(rough_lagrangian).to_dense()
-        rough = DenseLinearOperator(ratio[:, None] * rough * ratio[None, :])
-        return gpytorch.distributions.MultivariateNormal(mean, covariance + rough)
+        return gpytorch.distributions.MultivariateNormal(mean, covariance)
 
     def loss(self, TXY, Z):
         """Return the negative log likelihood per point of `Z (N,)` at `TXY (N, 3)`.
