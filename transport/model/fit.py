@@ -2,14 +2,14 @@
 
 import torch
 
-from ..units import HOUR, KM
+from ..units import HOUR
 
 
 def fit_scalar(
     gp,
     scalar,
     reference=None,
-    batch_size=None,
+    spatial_batch_size=None,
     max_steps=100,
     lr_flow=0.004,
     lr_space=0.002,
@@ -20,13 +20,13 @@ def fit_scalar(
 ):
     """Fit the flow, the warp and the covariance of `gp` to a scalar by maximum likelihood.
 
-    The fit takes `max_steps` steps of Adam, numbered from 1.
-    Each step uses every point if `batch_size` is None, and otherwise `batch_size` points
-    drawn at random over all times and positions.
+    The fit takes `max_steps` steps of Adam, numbered from 1. Each step uses every point
+    if `spatial_batch_size` is None, and otherwise `spatial_batch_size` positions drawn at
+    random, at every time. The scalar has the same positions at every time, time by time.
 
-    There are four learning rates: `lr_flow` for the flow, `lr_space` for the warp, or
-    for the lengthscale matrix of space when there is no warp, `lr_variance` for the
-    variance and the noise variance together, and `lr_time` for the lengthscale of time.
+    There are four learning rates: `lr_flow` for the flow, `lr_space` for the warp,
+    `lr_variance` for the variance and the noise variance together, and `lr_time` for the
+    lengthscale of time.
 
     Every `log_every` steps the fit is reported, with the RMSE against the velocity
     `reference` if there is one. The reference is at the points of the scalar, and that
@@ -34,18 +34,19 @@ def fit_scalar(
     """
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
+    # The points are time by time, so a position has the same row within every time.
+    n_times = len(scalar.points.T.unique())
+    n_positions = len(Z) // n_times
+    first_rows = torch.arange(n_times) * n_positions
 
     gp.to(device)
     gp.train()
-    space_parameters = [gp.log_space_lengthscales, gp.shear]
-    if gp.warp is not None:
-        space_parameters = list(gp.warp.parameters())
     variance_parameters = list(gp.covar_module.parameters(recurse=False))
     noise_parameters = list(gp.likelihood.parameters())
     time_parameters = [gp.log_time_lengthscale]
     groups = [
         {"params": gp.flow.parameters(), "name": "flow", "lr": lr_flow},
-        {"params": space_parameters, "name": "space", "lr": lr_space},
+        {"params": gp.warp.parameters(), "name": "space", "lr": lr_space},
         {"params": variance_parameters + noise_parameters, "name": "variance", "lr": lr_variance},
         {"params": time_parameters, "name": "time", "lr": lr_time},
     ]
@@ -55,11 +56,12 @@ def fit_scalar(
     for step in range(1, max_steps + 1):
         optimizer.zero_grad()
         rows = None
-        if batch_size is None:
+        if spatial_batch_size is None:
             loss = gp.loss(TXY, Z)
         else:
             # Drawn on the CPU, so a seed gives the same batches on any device.
-            rows = torch.randperm(len(TXY))[:batch_size]
+            positions = torch.randperm(n_positions)[:spatial_batch_size]
+            rows = (first_rows[:, None] + positions[None, :]).flatten()
             batch = rows.to(device)
             loss = gp.loss(TXY[batch], Z[batch])
         loss.backward()
@@ -86,25 +88,11 @@ def _report_rates(optimizer):
 
 
 def _report_gp(gp, scalar):
-    """Print the lengthscales, time and trained space, and the noise as a fraction.
-
-    The noise is a fraction of the starting variance.
-    """
+    """Print the lengthscale of time, and the noise as a fraction of the starting variance."""
     time = _quantity(gp.time_lengthscale, scalar.points.time_units)
     if scalar.points.time_units == "s":
         time = _quantity(gp.time_lengthscale / HOUR, "hours")
     print(f"  Lengthscale in time: {time}")
-    if gp.warp is None:
-        long, short = gp.space_lengthscales
-        units = scalar.points.length_units
-        if units == "m":
-            long = long / KM
-            short = short / KM
-            units = "km"
-        print(
-            f"  Lengthscales in space: {_quantity(long, units)} along {gp.space_angle:.0f}°, "
-            f"{_quantity(short, units)} across"
-        )
     print(f"  Noise fraction: {gp.likelihood.noise.item():.4g}")
 
 

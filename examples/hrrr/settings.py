@@ -27,14 +27,10 @@ FIGURE_CASES = list(range(len(CASES)))
 # After a change here, run `fit_transport.py`.
 
 FLOW = {"hidden": 128, "depth": 4, "n_blocks": 10}
-# None fits without the warp, and trains the lengthscale in space instead.
-WARP = None
-#{"hidden": 96, "depth": 2, "n_blocks": 3}
+WARP = {"hidden": 96, "depth": 2, "n_blocks": 3}
 MODEL = {
     "smoothness": 1.5,
     "time_lengthscale_hours": 12,
-    # Trained only without the warp.
-    "space_lengthscale_km": 225,
     # Starting noise variance, as a fraction of the variance.
     "noise_fraction": 0.01,
 }
@@ -42,10 +38,10 @@ MODEL = {
 PURE = False
 FIT = {
     # None fits all the points at every step.
-    "batch_size": 3000,
+    "spatial_batch_size": 600,
     "max_steps": 600,
     "lr_flow": 0.004,
-    "lr_space": 0.04,
+    "lr_space": 0.003,
     "lr_variance": 0.04,
     "lr_time": 0.02,
     "log_every": 100,
