@@ -76,6 +76,8 @@ def load(date, hours, band, center, width, height, every=6):
     dmw = _files(start, end, product, band)
     TXY_parts = []
     UV_parts = []
+    # The units are read from the wind files, which all give the same.
+    UV_units = None
     for time, frame_time in zip(T.tolist(), frames["start"]):
         nearest = (dmw["start"] - frame_time).abs().idxmin()
         gap = (dmw.loc[nearest, "start"] - frame_time).total_seconds()
