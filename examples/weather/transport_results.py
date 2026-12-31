@@ -109,23 +109,23 @@ def rms_at_images(speed):
 
 
 def figure_estimate(labels, winds, estimates, pure_estimates):
-    """Draw Figure 2: the estimate of each case at its middle image, and its RMSE at every image.
+    """Draw Figure 2: the wind and the estimate of each case at its middle image, and the RMSE.
 
     `labels`, `winds`, `estimates` and `pure_estimates` hold the name, the data's wind, the
     estimate and the estimate of the pure transport model of each case drawn. A case is
-    one column.
+    one row.
 
-    The first row draws the estimate at the middle image, under its time, as the data's wind
-    is drawn in Figure 1 but in orange. Its arrows are at the places of those of Figure 1,
-    and a key above the first panel gives their length.
+    The first column draws the data's wind at the middle image, under its time, and the
+    second the estimate there, in orange. Their arrows are at the same places, and a key
+    above the first panel gives their length.
 
-    The second row draws the RMSE of the estimate at every image. The RMSE of the pure
+    The third column draws the RMSE of the estimate at every image. The RMSE of the pure
     transport model is a dashed line, and `pure_estimates` is None when that model was not
     fit. A gray line is the RMS of the data's wind at every image. A ring marks the middle
-    image on every line. The panels share one axis, and the legend is below them, clear of
-    the lines. Return the figure.
+    image on every line. The panels share one range, and the legend is below them, clear
+    of the lines. Return the figure.
     """
-    columns = len(winds)
+    rows = len(winds)
 
     # The RMS of each case's wind at each image, and the RMSE of its two estimates.
     wind_curves = []
@@ -143,49 +143,56 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
 
     with matplotlib.rc_context(plot.STYLE):
         fig = plt.figure(
-            # Two rows of panels, and a little more for the legend below.
-            figsize=(plot.PANEL_WIDTH * columns, 2.15 * plot.PANEL_HEIGHT),
+            # One row of panels per case, and a little more for the legend below.
+            figsize=(3 * plot.PANEL_WIDTH, plot.PANEL_HEIGHT * (rows + 0.15)),
             layout="constrained",
         )
-        # The first row holds maps and the second does not, so each panel is made alone.
-        grid = fig.add_gridspec(2, columns)
-        for col in range(columns):
-            points = winds[col].points
+        # The first two columns hold maps, in the projection of their own case, and the
+        # third does not, so each panel is made alone.
+        grid = fig.add_gridspec(rows, 3)
+        axes = np.empty((rows, 3), dtype=object)
+        for row in range(rows):
+            points = winds[row].points
             times = points.T.unique().tolist()
             middle = len(times) // 2
+            extent = plot.map_extent(winds[row])
 
-            ax = fig.add_subplot(grid[0, col], projection=points.proj)
-            extent = plot.map_extent(winds[col])
-            arrows = plot.draw_velocity(
+            ax = fig.add_subplot(grid[row, 0], projection=points.proj)
+            arrows = plot.draw_velocity(ax, winds[row], times[middle], extent, plot.ARROW_COLOR)
+            if row == 0:
+                plot.draw_key(ax, arrows, winds[row].units)
+            # The case's name, in bold on two lines, left of the row's y labels.
+            ax.text(
+                -0.5,
+                0.5,
+                labels[row].replace(", ", "\n"),
+                transform=ax.transAxes,
+                rotation=90,
+                ha="center",
+                va="center",
+                fontweight="semibold",
+            )
+            axes[row, 0] = ax
+
+            ax = fig.add_subplot(grid[row, 1], projection=points.proj)
+            plot.draw_velocity(
                 ax,
-                estimates[col],
+                estimates[row],
                 times[middle],
                 extent,
                 shared.TRANSPORT_COLOR,
             )
-            if col == 0:
-                plot.draw_key(ax, arrows, winds[col].units)
-            # The case's name, in bold on two lines as in Figure 1. The gap, in points,
-            # leaves room for the line with the time.
-            ax.set_title(
-                labels[col].replace(", ", "\n"),
-                fontsize=plot.STYLE["font.size"],
-                fontweight="semibold",
-                pad=14,
-            )
-            if col > 0:
-                ax.set_ylabel("")
-                ax.tick_params(labelleft=False)
+            axes[row, 1] = ax
 
-            ax = fig.add_subplot(grid[1, col])
+            ax = fig.add_subplot(grid[row, 2])
             # The clock times of this case's images.
             hours = []
             for time in times:
                 hours.append(points.time_label(time).replace(" UTC", ""))
-            marked = [wind_curves[col], curves[col]]
+            marked = [wind_curves[row], curves[row]]
             ax.plot(
                 hours,
-                wind_curves[col],
+                wind_curves[row],
                 color=RMS_LINE_COLOR,
                 linewidth=1.3,
                 marker=".",
@@ -194,17 +201,17 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
             if pure_estimates is not None:
                 ax.plot(
                     hours,
-                    pure_curves[col],
+                    pure_curves[row],
                     color=PURE_LINE_COLOR,
                     linewidth=1.3,
                     linestyle="--",
                     marker=".",
                     label="RMSE, pure transport",
                 )
-                marked.append(pure_curves[col])
+                marked.append(pure_curves[row])
             ax.plot(
                 hours,
-                curves[col],
+                curves[row],
                 color=ERROR_LINE_COLOR,
                 linewidth=1.3,
                 marker=".",
@@ -222,16 +229,27 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
                     markeredgewidth=0.9,
                 )
             ax.set_ylim(0, top)
-            ax.set_xlabel("Time (UTC)")
+            ax.set_ylabel(winds[row].units)
             ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
             ax.spines[["top", "right"]].set_visible(False)
-            if col == 0:
-                ax.set_ylabel(winds[0].units)
-            else:
-                ax.tick_params(labelleft=False)
-        # One legend for the panels of the second row, below them. Every one of those
-        # panels has the same lines, so the last one gives the legend.
-        handles, names = ax.get_legend_handles_labels()
+            axes[row, 2] = ax
+        # The names of the columns of arrows, in bold above the first row. The gap, in
+        # points, leaves room for the line with the time.
+        names = [f"{shared.DATA_NAME} wind", "Transport estimate"]
+        for ax, name in zip(axes[0, :2], names):
+            ax.set_title(name, fontsize=plot.STYLE["font.size"], fontweight="semibold", pad=14)
+        # Labels only on the outer edges. The times of the images stay on every line panel,
+        # as they are the case's own.
+        for ax in axes[:-1, :2].ravel():
+            ax.set_xlabel("")
+            ax.tick_params(labelbottom=False)
+        for ax in axes[:, 1]:
+            ax.set_ylabel("")
+            ax.tick_params(labelleft=False)
+        axes[-1, 2].set_xlabel("Time (UTC)")
+        # One legend for the line panels, below them. Every one has the same lines, so the
+        # last one gives the legend.
+        handles, names = axes[-1, 2].get_legend_handles_labels()
         fig.legend(
             handles,
             names,
@@ -344,8 +362,8 @@ def figure_covariance(labels, scalars, gps):
                 extend="both",
             )
             colorbar.set_label(f"Standard deviation ({scalar.units})")
-            # The case's name, in bold on two lines as in Figure 1. The gap, in points,
-            # leaves room for the line with the time.
+            # The case's name, in bold on two lines. The gap, in points, leaves room for
+            # the line with the time.
             axes[0, col].set_title(
                 labels[col].replace(", ", "\n"),
                 fontsize=plot.STYLE["font.size"],

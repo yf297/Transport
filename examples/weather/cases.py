@@ -106,16 +106,15 @@ def shown(items):
     return [items[position] for position in settings.FIGURE_CASES]
 
 
-def figure_cases(labels, scalars, winds):
-    """Draw Figure 1: one row per case, the scalar at three images and the data's wind.
+def figure_cases(labels, scalars):
+    """Draw Figure 1: one row per case, the scalar at three images.
 
-    `labels`, `scalars` and `winds` hold the name, the scalar and the wind of each case
-    drawn. The scalar is drawn at the first, the middle and the last image, and the wind
-    at the middle image. A key above the first wind gives the length of the arrows.
+    `labels` and `scalars` hold the name and the scalar of each case drawn. The scalar is
+    drawn at the first, the middle and the last image, with one color scale for the row.
     Return the figure.
     """
     rows = len(scalars)
-    columns = 4
+    columns = 3
     with matplotlib.rc_context(plot.STYLE):
         fig = plt.figure(
             figsize=(plot.PANEL_WIDTH * columns, plot.PANEL_HEIGHT * rows),
@@ -130,7 +129,6 @@ def figure_cases(labels, scalars, winds):
                 axes[row, column] = fig.add_subplot(grid[row, column], projection=proj)
         for row in range(rows):
             scalar = scalars[row]
-            wind = winds[row]
             extent = plot.map_extent(scalar)
             scale = plot.color_scale(scalar)
             times = scalar.points.T.unique().tolist()
@@ -138,10 +136,7 @@ def figure_cases(labels, scalars, winds):
             plot.draw_scalar(axes[row, 0], scalar, times[0], extent, scale)
             plot.draw_scalar(axes[row, 1], scalar, middle, extent, scale)
             plot.draw_scalar(axes[row, 2], scalar, times[-1], extent, scale)
-            arrows = plot.draw_velocity(axes[row, 3], wind, middle, extent, plot.ARROW_COLOR)
-            if row == 0:
-                plot.draw_key(axes[row, 3], arrows, wind.units)
-            colorbar = fig.colorbar(scale, ax=axes[row, :3], shrink=0.8, extend="both")
+            colorbar = fig.colorbar(scale, ax=axes[row, :], shrink=0.8, extend="both")
             name = shared.SCALAR_NAME.capitalize()
             colorbar.set_label(f"{name} ({scalar.units})")
             # The case's name, in bold on two lines, left of the row's y labels.
@@ -155,14 +150,6 @@ def figure_cases(labels, scalars, winds):
                 va="center",
                 fontweight="semibold",
             )
-        # The name of the column of arrows, in bold above the first row. The gap, in
-        # points, leaves room for the line with the time.
-        axes[0, 3].set_title(
-            f"{shared.DATA_NAME} wind",
-            fontsize=plot.STYLE["font.size"],
-            fontweight="semibold",
-            pad=14,
-        )
         # Labels only on the outer edges.
         for ax in axes[:-1].ravel():
             ax.set_xlabel("")
@@ -188,18 +175,16 @@ def cases():
     labels = shared.case_labels()
     summaries = []
     scalars = []
-    winds = []
     # The cases are loaded from the data here whatever is saved, and saved again.
     samples = shared.load_cases()
     for case in settings.CASES:
         scalar, wind = samples[shared.case_key(case)]
         summaries.append(describe(case, wind))
         scalars.append(scalar)
-        winds.append(wind)
 
     folder = shared.GENERATED
     folder.mkdir(parents=True, exist_ok=True)
-    fig = figure_cases(shown(labels), shown(scalars), shown(winds))
+    fig = figure_cases(shown(labels), shown(scalars))
     fig.savefig(folder / "cases.pdf")
     (folder / "cases_table.tex").write_text(cases_table(summaries))
     print(f"wrote cases.pdf and cases_table.tex in {folder}", flush=True)
