@@ -46,7 +46,10 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
         noise_variance=settings.MODEL["noise_fraction"] * scalar.variance(),
     )
     transport.fit_scalar(gp, scalar, reference=wind, device=settings.DEVICE, **settings.FIT)
+    # The estimate at every point takes a while on the CPU, where the fit left the model.
+    flow.to(settings.DEVICE)
     estimate = flow.velocity(wind.points)
+    flow.cpu()
 
     fitted = {
         "variance": gp.variance,

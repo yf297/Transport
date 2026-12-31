@@ -8,6 +8,8 @@ from ..samples import VelocitySample
 # The Lipschitz constant of a block's network is kept at or below this. It is under 1, so
 # every block is invertible.
 _LIPSCHITZ_LIMIT = 0.95
+# The velocity is computed this many points at a time, which bounds the memory it takes.
+_CHUNK = 20000
 
 
 def _shrink_factor(block):
@@ -56,9 +58,17 @@ class NeuralFlow(nn.Module):
         A parcel keeps its label (a, b), so a_t + u a_x + v a_y = 0 and
         b_t + u b_x + v b_y = 0. The velocity (u, v) solves these two equations.
         """
-        # The velocity is computed where the parameters are.
+        # The velocity is computed where the parameters are, `_CHUNK` points at a time.
         device = self.blocks[0].time_bias.device
         TXY = self.scaling.to_model(points).to(device)
+        parts = []
+        for start in range(0, len(TXY), _CHUNK):
+            parts.append(self._velocity(TXY[start : start + _CHUNK]).cpu())
+        UV = self.scaling.speed_scale * torch.cat(parts, dim=0)
+        return VelocitySample(points, UV, points.velocity_units)
+
+    def _velocity(self, TXY):
+        """Return the velocity `(N, 2)` in model units at `TXY (N, 3)` in model units."""
         TXY.requires_grad_(True)
         label = self(TXY)
         # Rows do not affect one another, so the gradient of a sum over rows holds the
@@ -75,9 +85,7 @@ class NeuralFlow(nn.Module):
         determinant = a_x * b_y - a_y * b_x
         u = (a_y * b_t - b_y * a_t) / determinant
         v = (b_x * a_t - a_x * b_t) / determinant
-        UV = torch.stack((u, v), dim=-1)
-        UV = self.scaling.speed_scale * UV.cpu()
-        return VelocitySample(points, UV, points.velocity_units)
+        return torch.stack((u, v), dim=-1)
 
 
 class ResidualBlock(nn.Module):
