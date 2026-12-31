@@ -7,7 +7,7 @@ import torch
 from torch import nn
 
 
-class TransportGP(gpytorch.models.ExactGP):
+class TransportGP(gpytorch.Module):
     """GP of a scalar whose covariance is a Matérn kernel on the flow's output.
 
     The flow takes (t, x) to a, a label that a parcel keeps as it moves, and the warp takes
@@ -31,8 +31,8 @@ class TransportGP(gpytorch.models.ExactGP):
         time_lengthscale,
         noise_variance,
     ):
-        likelihood = gpytorch.likelihoods.GaussianLikelihood()
-        super().__init__(None, None, likelihood)
+        super().__init__()
+        self.likelihood = gpytorch.likelihoods.GaussianLikelihood()
         self.flow = flow
         self.warp = warp
 
@@ -83,7 +83,7 @@ class TransportGP(gpytorch.models.ExactGP):
 
     def loss(self, TXY, Z):
         """Return the negative log likelihood per point of `Z (N,)` at `TXY (N, 3)`."""
-        prior = self.forward(TXY)
+        prior = self(TXY)
         # The distribution of the observations: the prior with the noise added.
         marginal = self.likelihood.marginal(prior)
         with exact():
