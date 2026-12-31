@@ -1,5 +1,7 @@
 """HRRR forecasts via Herbie: dew point or water vapor, and wind, at any pressure level."""
 
+from concurrent.futures import ThreadPoolExecutor
+
 import cartopy.crs as ccrs
 import herbie
 import pandas as pd
@@ -39,23 +41,25 @@ def load(date, lead, hours, level, center, side, variable="dewpoint"):
     # The pressure-level product holds both scalars and the wind at each level.
     search = f":(?:{file_name}|UGRD|VGRD):{level} mb:"
     run = pd.Timestamp(date) - pd.Timedelta(hours=lead)
+    # The files of the frames are fetched at the same time.
+    with ThreadPoolExecutor(hours + 1) as executor:
+        fetches = []
+        for frame in range(hours + 1):
+            fetches.append(executor.submit(_fetch, run, lead + frame, search))
     parts = []
     for frame in range(hours + 1):
-        forecast = herbie.Herbie(
-            run,
-            model="hrrr",
-            product="prs",
-            fxx=lead + frame,
-            verbose=False,
-        )
-        path = forecast.download(search)
+        path = fetches[frame].result()
         # Without a choice for time differences, xarray warns on every file.
         part = xr.open_dataset(path, engine="cfgrib", decode_timedelta=True)
         parts.append(part.expand_dims(time=[frame]))
     ds = xr.concat(parts, "time")
     ds = ds.isel(y=slice(None, None, -1))
-    xy = LAMBERT.transform_points(PLATE_CARREE, ds.longitude.values - 360, ds.latitude.values)
-    ds = ds.assign_coords(x=("x", xy[0, :, 0]), y=("y", xy[:, 0, 1]))
+    # The grid is regular in HRRR's projection: one row holds every x, and one column every y.
+    longitude = ds.longitude.values - 360
+    latitude = ds.latitude.values
+    row = LAMBERT.transform_points(PLATE_CARREE, longitude[0, :], latitude[0, :])
+    column = LAMBERT.transform_points(PLATE_CARREE, longitude[:, 0], latitude[:, 0])
+    ds = ds.assign_coords(x=("x", row[:, 0]), y=("y", column[:, 1]))
 
     center_x, center_y = LAMBERT.transform_point(*center, PLATE_CARREE)
     half = side * KM / 2
@@ -91,6 +95,12 @@ def load(date, lead, hours, level, center, side, variable="dewpoint"):
     scalar = ScalarSample(points, Z, Z_units)
     wind = VelocitySample(points, UV, UV_units)
     return scalar, wind
+
+
+def _fetch(run, forecast_hour, search):
+    """Return the path of the fields `search` of one forecast of `run`, downloaded if need be."""
+    forecast = herbie.Herbie(run, model="hrrr", product="prs", fxx=forecast_hour, verbose=False)
+    return forecast.download(search)
 
 
 def _tensor(array):

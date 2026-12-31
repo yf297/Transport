@@ -36,13 +36,12 @@ def degrees(center):
     )
 
 
-def describe(label, case, wind):
-    """Return what the table of the cases gives for one case, with its letter `label`."""
+def describe(case, wind):
+    """Return what the table of the cases gives for one case."""
     points = wind.points
     times = points.T.unique().tolist()
     speed = wind.speed()
     return {
-        "label": label,
         "place": case.get("place"),
         "center": list(case["center"]),
         "date": case["date"],
@@ -55,16 +54,15 @@ def describe(label, case, wind):
 
 
 def cases_table(summaries):
-    """Return the table of the cases: the letter of each, where and when, and its wind.
+    """Return the table of the cases: where and when each is, and its wind.
 
     The wind is given by its RMS and its maximum speed.
     """
-    head = ["Case", "Center", "Date", "Time (UTC)", "Level (mb)", "RMS", "Max"]
-    align = "llllrrr"
+    head = ["Center", "Date", "Time (UTC)", "Level (mb)", "RMS", "Max"]
+    align = "lllrrr"
     rows = []
     for s in summaries:
         cells = [
-            s["label"],
             degrees(s["center"]),
             s["date"],
             f"{s['first_time']}--{s['last_time']}",
@@ -79,14 +77,13 @@ def cases_table(summaries):
 def print_cases_table(summaries):
     """Print the table of the cases as plain text, to read in the terminal.
 
-    It has the numbers of `cases_table`, with the place of each case beside its letter.
+    It has the numbers of `cases_table`, with the place of each case first.
     """
-    head = ["case", "place", "center", "date", "time (UTC)", "level", "RMS", "max"]
+    head = ["place", "center", "date", "time (UTC)", "level", "RMS", "max"]
     rows = [head]
     for s in summaries:
         center = s["center"]
         cells = [
-            s["label"],
             str(s["place"]),
             f"({center[0]:g}, {center[1]:g})",
             s["date"],
@@ -142,11 +139,11 @@ def figure_cases(labels, scalars, winds):
             colorbar = fig.colorbar(scale, ax=axes[row, :3], shrink=0.8, extend="both")
             name = shared.SCALAR_NAMES[settings.VARIABLE].capitalize()
             colorbar.set_label(f"{name} ({scalar.units})")
-            # The case's name, in bold, left of the row's y labels.
+            # The case's name, in bold on two lines, left of the row's y labels.
             axes[row, 0].text(
                 -0.5,
                 0.5,
-                f"Case {labels[row]}",
+                labels[row].replace(", ", "\n"),
                 transform=axes[row, 0].transAxes,
                 rotation=90,
                 ha="center",
@@ -187,9 +184,9 @@ def cases():
     summaries = []
     scalars = []
     winds = []
-    for label, case in zip(labels, settings.CASES):
+    for case in settings.CASES:
         scalar, wind = shared.load_case(case)
-        summaries.append(describe(label, case, wind))
+        summaries.append(describe(case, wind))
         scalars.append(scalar)
         winds.append(wind)
 

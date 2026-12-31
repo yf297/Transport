@@ -23,8 +23,6 @@ GENERATED = REPO / "paper" / "generated" / "hrrr"
 
 # The name of each scalar in a figure.
 SCALAR_NAMES = {"water_vapor": "water vapor", "dewpoint": "dew point"}
-# The names of the cases, in their order.
-LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 HEADER = "% Written by the scripts in examples/hrrr. Do not edit: run them again.\n"
 # The transport model is this bright orange: the arrows of its estimate, and its dot in the
 # figure of the comparison.
@@ -43,9 +41,14 @@ def case_key(case):
     return key
 
 
+def case_label(case):
+    """Return a case's name in tables and figures, as in 2024-05-20 12 UTC, 500 mb."""
+    return f"{case['date']} {case['hour']:02d} UTC, {case['level']} mb"
+
+
 def case_labels():
-    """Return the letter of every case, in the order of settings.py: A, B, C and so on."""
-    return list(LETTERS[: len(settings.CASES)])
+    """Return the name of every case, in the order of settings.py."""
+    return [case_label(case) for case in settings.CASES]
 
 
 def load_case(case):

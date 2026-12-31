@@ -163,10 +163,10 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
             )
             if col == 0:
                 plot.draw_key(ax, arrows, winds[col].units)
-            # The case's name, in bold as in Figure 1. The gap, in points, leaves room for
-            # the line with the time.
+            # The case's name, in bold on two lines as in Figure 1. The gap, in points,
+            # leaves room for the line with the time.
             ax.set_title(
-                f"Case {labels[col]}",
+                labels[col].replace(", ", "\n"),
                 fontsize=plot.STYLE["font.size"],
                 fontweight="semibold",
                 pad=14,

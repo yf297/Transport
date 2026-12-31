@@ -159,8 +159,9 @@ def figure_comparison(labels, summaries, units):
             if row < n_cases - 1:
                 ax.spines["bottom"].set_visible(False)
                 ax.tick_params(axis="x", length=0)
+            # The case's name, in bold on two lines.
             ax.set_ylabel(
-                f"Case {labels[case]}",
+                labels[case].replace(", ", "\n"),
                 rotation=0,
                 ha="right",
                 va="center",
