@@ -10,6 +10,10 @@ from ..samples import VelocitySample
 _LIPSCHITZ_LIMIT = 0.95
 # The velocity is computed this many points at a time, which bounds the memory it takes.
 _CHUNK = 20000
+# The power iterations that find the largest singular value of a weight when a block is
+# made, and that refine it each time the block is used.
+_START_ITERATIONS = 200
+_ITERATIONS = 1
 
 
 def _shrink_factor(block):
@@ -22,8 +26,40 @@ def _shrink_factor(block):
     bound = 1.0
     for layer in block.modules():
         if isinstance(layer, nn.Linear):
-            bound = bound * torch.linalg.matrix_norm(layer.weight, ord=2)
+            bound = bound * _spectral_norm(layer)
     return _LIPSCHITZ_LIMIT / bound.clamp(min=_LIPSCHITZ_LIMIT)
+
+
+def _spectral_norm(layer):
+    """Return the largest singular value of a linear layer's weight, by power iteration.
+
+    The layer keeps `direction`, the left singular vector of that value, which
+    `_ITERATIONS` iterations refine on every call, so the value follows the weight as it
+    trains. The value is differentiable in the weight, with the singular vectors held fixed.
+    """
+    weight = layer.weight
+    with torch.no_grad():
+        u = layer.direction
+        for iteration in range(_ITERATIONS):
+            v = nn.functional.normalize(weight.T @ u, dim=0)
+            u = nn.functional.normalize(weight @ v, dim=0)
+        layer.direction.copy_(u)
+    return u @ weight @ v
+
+
+def _start_directions(block):
+    """Give every linear layer of a new block the `direction` that `_spectral_norm` keeps.
+
+    It starts as the same vector for every layer and is refined by `_START_ITERATIONS`
+    iterations, so that the first estimates are already close.
+    """
+    for layer in block.modules():
+        if isinstance(layer, nn.Linear):
+            direction = torch.ones(layer.out_features)
+            layer.register_buffer("direction", nn.functional.normalize(direction, dim=0))
+            with torch.no_grad():
+                for iteration in range(_START_ITERATIONS):
+                    _spectral_norm(layer)
 
 
 class NeuralFlow(nn.Module):
@@ -113,6 +149,7 @@ class ResidualBlock(nn.Module):
         nn.init.normal_(self.last.weight, std=1e-3)
         # The bias of the last layer is a uniform wind. It starts at none.
         nn.init.zeros_(self.last.bias)
+        _start_directions(self)
 
     def forward(self, T, XY):
         """Return the new positions `(N, 2)` of positions `XY (N, 2)` at times `T (N, 1)`."""
@@ -165,6 +202,7 @@ class WarpBlock(nn.Module):
         nn.init.normal_(last.weight, std=1e-3)
         layers.append(last)
         self.network = nn.Sequential(*layers)
+        _start_directions(self)
 
     def forward(self, XY):
         """Return the new positions `(N, 2)` of positions `XY (N, 2)`."""

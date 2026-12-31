@@ -21,7 +21,10 @@ VARIABLE = "dewpoint"
 # a model level with the Nature Run, from 1 at the top of the atmosphere to 72 at the
 # surface.
 CASES = [
-    {"place": "Carolina", "center": (-83, 36), "date": "2024-09-18", "hour": 6, "level": 400},
+   # {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 400},
+    {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 500},
+   # {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 600},
+
 
 ]
 # The cases drawn in the figure of the cases.
@@ -46,7 +49,7 @@ FIT = {
     "max_steps": 600,
     "lr_flow": 0.004,
     "lr_space": 0.003,
-    "lr_variance": 0.04,
+    "lr_variance": 0.03,
     "lr_time": 0.02,
     "log_every": 100,
 }
