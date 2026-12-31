@@ -29,7 +29,7 @@ HRRR_CASES = [
     # {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 600},
 ]
 GOES_CASES = [
-    {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 8},
+    {"place": "Carolina", "center": (-85, 32), "date": "2024-09-18", "hour": 6, "level": 8},
 ]
 CASES = {"hrrr": HRRR_CASES, "goes": GOES_CASES}[DATA]
 # The cases drawn in the figure of the cases.
@@ -38,8 +38,8 @@ FIGURE_CASES = list(range(len(CASES)))
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `fit_transport.py`.
 
-FLOW = {"hidden": 128, "depth": 4, "n_blocks": 10}
-WARP = {"hidden": 96, "depth": 2, "n_blocks": 3}
+FLOW = {"hidden": 128, "depth": 4, "n_blocks": 8}
+WARP = {"hidden": 96, "depth": 2, "n_blocks": 2}
 MODEL = {
     "smoothness": 1.5,
     "time_lengthscale_hours": 12,

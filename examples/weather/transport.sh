@@ -1,5 +1,5 @@
 #!/bin/bash
-# Describe the cases, fit the transport model to them and write its table and figure.
+# Fit the transport model to the cases and write its table and figure.
 #
 #     examples/weather/transport.sh [hrrr|goes]
 #
@@ -7,6 +7,5 @@
 set -e
 cd "$(dirname "$0")/../.."
 export DATA="${1:-hrrr}"
-python examples/weather/cases.py
 python examples/weather/fit_transport.py
 python examples/weather/transport_results.py
