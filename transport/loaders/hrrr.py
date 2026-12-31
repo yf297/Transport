@@ -10,8 +10,8 @@ import xarray as xr
 
 from ..samples import Points, ScalarSample, VelocitySample
 from ..units import HOUR, KM, readable_units
+from . import PLATE_CARREE
 
-PLATE_CARREE = ccrs.PlateCarree()
 LAMBERT = ccrs.LambertConformal(
     central_longitude=262.5,
     central_latitude=38.5,

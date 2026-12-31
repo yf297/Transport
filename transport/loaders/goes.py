@@ -11,7 +11,7 @@ import xarray as xr
 
 from ..samples import Points, ScalarSample, VelocitySample
 from ..units import KM, readable_units
-from .hrrr import PLATE_CARREE
+from . import PLATE_CARREE
 
 # The length of a degree of latitude on a sphere with the Earth's mean radius.
 METERS_PER_DEGREE = 111195.0

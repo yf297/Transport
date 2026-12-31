@@ -86,15 +86,12 @@ class TransportGP(gpytorch.Module):
         prior = self(TXY)
         # The distribution of the observations: the prior with the noise added.
         marginal = self.likelihood.marginal(prior)
-        with exact():
+        # Exactly, by Cholesky: GPyTorch otherwise switches to conjugate gradients above 800
+        # points.
+        exact = gpytorch.settings.fast_computations(
+            log_prob=False,
+            covar_root_decomposition=False,
+            solves=False,
+        )
+        with exact:
             return -marginal.log_prob(Z) / len(Z)
-
-
-def exact():
-    """Return the settings that make GPyTorch compute the likelihood exactly, by Cholesky."""
-    # GPyTorch otherwise switches to conjugate gradients above 800 points.
-    return gpytorch.settings.fast_computations(
-        log_prob=False,
-        covar_root_decomposition=False,
-        solves=False,
-    )
