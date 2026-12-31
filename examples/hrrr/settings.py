@@ -16,8 +16,9 @@ VARIABLE = "dewpoint"
 
 # `center` is (longitude, latitude), `hour` is in UTC and `level` is in mb.
 CASES = [
-    {"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 6, "level": 750},
-    {"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 6, "level": 850}, # smoothness 0.5
+    {"place": "Carolina", "center": (-85, 32), "date": "2024-09-18", "hour": 6, "level": 350},
+    {"place": "Carolina", "center": (-85, 32), "date": "2024-09-18", "hour": 6, "level": 500},
+    {"place": "Carolina", "center": (-85, 32), "date": "2024-09-18", "hour": 6, "level": 750},
 
 ]
 # The cases drawn in the figure of the cases.
@@ -39,7 +40,7 @@ PURE = False
 FIT = {
     # None fits all the points at every step.
     "spatial_batch_size": 600,
-    "max_steps": 600,
+    "max_steps": 625,
     "lr_flow": 0.004,
     "lr_space": 0.003,
     "lr_variance": 0.04,
