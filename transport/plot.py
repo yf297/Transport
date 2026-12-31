@@ -1,15 +1,12 @@
 """Panels of samples on maps, sized for print."""
 
-import cartopy.crs as ccrs
 import cartopy.feature
 import matplotlib.axes
 import matplotlib.cm
 import matplotlib.colors
 import numpy as np
-from cartopy.mpl.ticker import LatitudeFormatter, LongitudeFormatter
 from matplotlib.ticker import MaxNLocator
 
-from .loaders.g5nr import PLATE_CARREE, Equirectangular
 from .units import KM
 
 # The size of one panel with its labels, in inches.
@@ -55,17 +52,6 @@ def map_extent(sample):
     return left, right, bottom, top
 
 
-def map_projection(points):
-    """Return the projection the map of the points is drawn in.
-
-    Points on a grid of longitudes and latitudes are drawn in the plate carrée, in degrees,
-    and other points in their own projection. None when the points have no projection.
-    """
-    if isinstance(points.proj, Equirectangular):
-        return PLATE_CARREE
-    return points.proj
-
-
 def color_scale(scalar):
     """Return the color scale of a scalar, over all but the most extreme 1% of its values."""
     values = scalar.values.numpy()
@@ -82,7 +68,6 @@ def draw_scalar(ax, scalar, time, extent, scale):
     """
     _panel(ax, scalar.points, time, extent)
     XY, values = _frame(scalar, time)
-    XY = _on_map(ax, scalar.points, XY)
     # A frame is n_y rows of n_x points, with x varying fastest.
     n_y = scalar.points.grid[1]
     n_x = scalar.points.grid[2]
@@ -113,7 +98,6 @@ def draw_velocity(ax, velocity, time, extent, color):
     """
     _panel(ax, velocity.points, time, extent)
     XY, UV = _frame(velocity, time)
-    XY = _on_map(ax, velocity.points, XY)
     rows = _spread(ax, XY, _N_ARROWS)
     # Called on the plain Matplotlib axes, so that Cartopy does not transform the arrows.
     # Matplotlib leaves out the arrows that are not finite.
@@ -181,13 +165,9 @@ def draw_key(ax, arrows, units):
 def _panel(ax, points, time, extent):
     """Set the region and labels of a panel, write the time above it, and draw the map.
 
-    The map is drawn when the points have a projection, in the projection of `ax`, which
-    `map_projection` gives.
+    The map is drawn when the points have a projection.
     """
     left, right, bottom, top = extent
-    corners = _on_map(ax, points, np.array([[left, bottom], [right, top]]))
-    left, bottom = corners[0]
-    right, top = corners[1]
     ax.set(xlim=(left, right), ylim=(bottom, top), aspect="equal")
     ax.set_facecolor(_MAP["sea"])
     # The map and the scalar are saved as one image, which a viewer opens quickly. The
@@ -218,33 +198,16 @@ def _panel(ax, points, time, extent):
         zorder=1.5,
     )
 
-    # Cartopy hides the axes by default.
-    ax.xaxis.set_visible(True)
-    ax.yaxis.set_visible(True)
-    if isinstance(ax.projection, ccrs.PlateCarree):
-        ax.set(xlabel="longitude", ylabel="latitude")
-        ax.xaxis.set_major_locator(MaxNLocator(nbins=5))
-        ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
-        ax.xaxis.set_major_formatter(LongitudeFormatter())
-        ax.yaxis.set_major_formatter(LatitudeFormatter())
-        return
-
     # The labels measure distance from the lower-left corner.
     ax.set(xlabel="x (km)", ylabel="y (km)")
     for axis, start, stop in ((ax.xaxis, left, right), (ax.yaxis, bottom, top)):
         span = stop - start
         offsets = MaxNLocator(nbins=5).tick_values(0, span)
         offsets = offsets[(offsets >= 0) & (offsets <= span)]
+        # Cartopy hides the axes by default.
+        axis.set_visible(True)
         axis.set_ticks(start + offsets)
         axis.set_ticklabels([f"{offset / KM:g}" for offset in offsets])
-
-
-def _on_map(ax, points, XY):
-    """Return the positions `XY (n, 2)` of `points` in the coordinates of the map of `ax`."""
-    if points.proj is None or ax.projection == points.proj:
-        return XY
-    on_map = ax.projection.transform_points(points.proj, XY[:, 0], XY[:, 1])
-    return on_map[:, :2]
 
 
 def _frame(sample, time):

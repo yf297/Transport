@@ -40,11 +40,3 @@ def drift_settings():
     chosen["DRIFT"] = settings.DRIFT
     return chosen
 ```
-
-## goes
-
-- `goes.py` was `transport/loaders/goes.py`, imported as `transport.goes`.
-
-To bring it back, move the file to where it was, change the import in
-`transport/__init__.py` to `from .loaders import goes, hrrr`, and add `"goes2go"` to the
-dependencies in `pyproject.toml`.

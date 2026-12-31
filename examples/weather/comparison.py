@@ -42,18 +42,21 @@ LEGEND_HEIGHT = 0.9
 # ----------------------------------------------------------------------------- methods
 
 
-def optical_flow_method(key, estimates, later, truth):
+def optical_flow_method(key, estimates, scalar, truth):
     """Return TV-L1 in one case, with its RMSE on the common set for each attachment.
 
-    `estimates (n_attachments, N, 2)` holds the saved estimate of each attachment at the
-    points `later`, and `truth` the data's wind on the common set.
+    `estimates (n_attachments, N, 2)` holds the saved estimate of each attachment at every
+    point of every image of `scalar` but the first, and `truth` the data's wind on the
+    common set. The estimate is taken at the grid point nearest to each point of the wind.
     """
     attachments = sorted(settings.OPTICAL_FLOW["attachments"])
+    n_times = scalar.points.grid[0]
+    later = scalar.points.frames(range(1, n_times))
     rmses = []
     for position in range(len(attachments)):
         attachment = attachments[position]
         estimate = transport.VelocitySample(later, estimates[position], truth.units)
-        rmse = shared.rmse(estimate.at(truth.points), truth)
+        rmse = shared.rmse(estimate.nearest(truth.points), truth)
         print(f"{key}: TV-L1 with attachment {attachment:g}, RMSE {rmse:.2f}", flush=True)
         rmses.append(rmse)
     return {"name": "TV-L1", "settings": attachments, "rmse": rmses}
@@ -213,17 +216,18 @@ def compare():
             transport_saved["estimates"][key],
             wind.units,
         )
-        # Optical flow has an estimate at every point of every image but the first.
-        n_times = wind.points.grid[0]
-        common = wind.points.frames(range(1, n_times))
-        truth = wind.at(common)
+        # Optical flow has an estimate at every image but the first, so the common set is
+        # the wind from the second image on.
+        n_times = len(wind.points.T.unique())
+        later = range(1, n_times)
+        truth = wind.frames(later)
         print(f"{key}: common set of {len(truth.values):,} points", flush=True)
 
-        transport_rmse = shared.rmse(estimate.at(common), truth)
+        transport_rmse = shared.rmse(estimate.frames(later), truth)
         print(f"{key}: Transport, RMSE {transport_rmse:.2f}", flush=True)
         # The transport model, then TV-L1.
         methods = [{"name": "Transport", "settings": [], "rmse": [transport_rmse]}]
-        methods.append(optical_flow_method(key, optical_flow_saved[key], common, truth))
+        methods.append(optical_flow_method(key, optical_flow_saved[key], scalar, truth))
         summaries.append({"rms": truth.speed().rms(), "methods": methods})
 
     folder = shared.GENERATED

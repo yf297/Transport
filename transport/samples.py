@@ -94,6 +94,21 @@ class Points:
             rows.append(rows_by_coordinate[tuple(coordinate)])
         return torch.tensor(rows, dtype=torch.long)
 
+    def nearest_rows(self, points):
+        """Return the row of the grid point nearest to each of `points`, at its time.
+
+        These points must be on a grid, and each of `points` at one of their times.
+        """
+        n_times, n_y, n_x = self.grid
+        TXY = self.TXY.unflatten(0, self.grid)
+        x = TXY[0, 0, :, 1]
+        y = TXY[0, :, 0, 2]
+        times = self.T.unique()
+        frame = (points.T[:, None] - times[None, :]).abs().argmin(dim=1)
+        column = ((points.XY[:, 0] - x[0]) / (x[1] - x[0])).round().long().clamp(0, n_x - 1)
+        row = ((points.XY[:, 1] - y[0]) / (y[1] - y[0])).round().long().clamp(0, n_y - 1)
+        return (frame * n_y + row) * n_x + column
+
     def in_frames(self, times):
         """Return the mask `(N,)` of the chosen frames, numbered as in `frames`."""
         if isinstance(times, int):
@@ -155,6 +170,11 @@ class Sample:
         if points is self.points:
             return self
         rows = self.points.rows_of(points)
+        return self.replace(points, self.values[rows])
+
+    def nearest(self, points):
+        """Return the values at the grid points nearest to `points`, as a sample at `points`."""
+        rows = self.points.nearest_rows(points)
         return self.replace(points, self.values[rows])
 
     def frames(self, times):

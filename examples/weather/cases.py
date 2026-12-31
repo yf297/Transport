@@ -125,7 +125,7 @@ def figure_cases(labels, scalars, winds):
         axes = np.empty((rows, columns), dtype=object)
         for row in range(rows):
             for column in range(columns):
-                proj = plot.map_projection(scalars[row].points)
+                proj = scalars[row].points.proj
                 axes[row, column] = fig.add_subplot(grid[row, column], projection=proj)
         for row in range(rows):
             scalar = scalars[row]
@@ -141,7 +141,7 @@ def figure_cases(labels, scalars, winds):
             if row == 0:
                 plot.draw_key(axes[row, 3], arrows, wind.units)
             colorbar = fig.colorbar(scale, ax=axes[row, :3], shrink=0.8, extend="both")
-            name = shared.SCALAR_NAMES[settings.VARIABLE].capitalize()
+            name = shared.SCALAR_NAME.capitalize()
             colorbar.set_label(f"{name} ({scalar.units})")
             # The case's name, in bold on two lines, left of the row's y labels.
             axes[row, 0].text(

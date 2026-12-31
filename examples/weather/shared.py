@@ -1,6 +1,6 @@
 """What the scripts of the weather example share: the cases, the saved fits and the tables.
 
-The data are those of `settings.DATA`, HRRR or the Nature Run, and its name is the folder
+The data are those of `settings.DATA`, HRRR or GOES, and its name is the folder
 of the saved fits and of the figures and tables. A fit script saves its fit in that
 folder of results/ as two files, such as transport.json and
 transport.pt. The first holds the time of the fit, the settings it was made with and what
@@ -24,9 +24,12 @@ RESULTS = REPO / "results" / settings.DATA
 GENERATED = REPO / "paper" / "generated" / settings.DATA
 
 # The name of the data in a figure, and of each scalar.
-DATA_NAMES = {"hrrr": "HRRR", "g5nr": "Nature Run"}
+DATA_NAMES = {"hrrr": "HRRR", "goes": "GOES"}
 DATA_NAME = DATA_NAMES[settings.DATA]
 SCALAR_NAMES = {"water_vapor": "water vapor", "dewpoint": "dew point"}
+SCALAR_NAME = "brightness temperature"
+if settings.DATA == "hrrr":
+    SCALAR_NAME = SCALAR_NAMES[settings.VARIABLE]
 HEADER = "% Written by the scripts in examples/weather. Do not edit: run them again.\n"
 # The transport model is this bright orange: the arrows of its estimate, and its dot in the
 # figure of the comparison.
@@ -37,10 +40,10 @@ TRANSPORT_COLOR = "#ff8c1a"
 
 
 def level_label(case):
-    """Return a case's level, as in 500 mb with HRRR or level 50 with the Nature Run."""
+    """Return a case's level, as in 500 mb with HRRR or band 8 with GOES."""
     if settings.DATA == "hrrr":
         return f"{case['level']} mb"
-    return f"level {case['level']}"
+    return f"band {case['level']}"
 
 
 def case_key(case):
@@ -78,18 +81,20 @@ def load_case(case):
             side=side,
             variable=settings.VARIABLE,
         )
+        wind = wind.grid_subsample(settings.FACTOR)
     else:
-        scalar, wind = transport.g5nr.load(
+        scalar, wind = transport.goes.load(
             date=date,
             hours=settings.HOURS,
-            level=case["level"],
+            band=case["level"],
             center=case["center"],
             side=side,
-            variable=settings.VARIABLE,
         )
+        # The derived motion winds are relative to the ground, and the flow is in the
+        # satellite's projection, so they are converted to it.
+        wind = transport.goes.projected_velocity(wind)
     # The case is loaded on every point of the data's grid, and thinned here.
     scalar = scalar.grid_subsample(settings.FACTOR)
-    wind = wind.grid_subsample(settings.FACTOR)
     n_times, n_y, n_x = scalar.points.grid
     n_points = len(scalar.values)
     speed = wind.speed()

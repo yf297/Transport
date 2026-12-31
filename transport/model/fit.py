@@ -29,8 +29,8 @@ def fit_scalar(
     lengthscale of time.
 
     Every `log_every` steps the fit is reported, with the RMSE against the velocity
-    `reference` if there is one. The reference is at the points of the scalar, and that
-    RMSE is of the points the step used.
+    `reference` if there is one. A reference at the points of the scalar is scored on the
+    points the step used, and one at other points on all of them.
     """
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
@@ -68,7 +68,10 @@ def fit_scalar(
             _report_rates(optimizer)
             _report_gp(gp, scalar)
             if reference is not None:
-                _report_error(gp.flow, reference, rows)
+                reference_rows = None
+                if len(reference.values) == len(Z):
+                    reference_rows = rows
+                _report_error(gp.flow, reference, reference_rows)
             print(flush=True)
 
     # The model returns to the CPU, where the results are used.

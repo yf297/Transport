@@ -1,11 +1,14 @@
-"""Settings of the weather example: HRRR forecasts, or the GEOS-5 Nature Run."""
+"""Settings of the weather example: HRRR forecasts, or GOES imagery."""
+
+import os
 
 # ----------------------------------------------------------------------------- data
 # After a change here, run `cases.py` and every fit script.
 
-# "hrrr" (3 km, an image every hour, dates since 2014) or "g5nr" (7 km, an image every
-# half hour, dates from 2005-05-15 to 2007-06-16).
-DATA = "hrrr"
+# "hrrr" (3 km, an image every hour, the wind of the forecast) or "goes" (2 km, an image
+# every half hour, the derived motion winds where they are). The shell scripts in this
+# folder set the environment variable; without it, the data are HRRR.
+DATA = os.environ.get("DATA", "hrrr")
 # Side of each region, in km.
 SIDE = 1500
 # Hours after the first image.
@@ -14,19 +17,21 @@ HOURS = 4
 LEAD = 3
 # Keep every FACTOR-th grid point.
 FACTOR = 1
-# "water_vapor" or, with HRRR, "dewpoint".
+# HRRR only: "water_vapor" or "dewpoint".
 VARIABLE = "dewpoint"
 
-# `center` is (longitude, latitude) and `hour` is in UTC. `level` is in mb with HRRR, and
-# a model level with the Nature Run, from 1 at the top of the atmosphere to 72 at the
-# surface.
-CASES = [
-   # {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 400},
-    {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 500},
-   # {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 600},
-
-
+# The cases of each data set. `center` is (longitude, latitude) and `hour` is in UTC.
+# `level` is in mb with HRRR, and the ABI band with GOES: 8, 9 and 10 are the water vapor
+# bands, from the upper to the lower troposphere.
+HRRR_CASES = [
+    # {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 400},
+    {"place": "Carolina", "center": (-85, 32), "date": "2024-09-18", "hour": 6, "level": 500},
+    # {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 600},
 ]
+GOES_CASES = [
+    {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 8},
+]
+CASES = {"hrrr": HRRR_CASES, "goes": GOES_CASES}[DATA]
 # The cases drawn in the figure of the cases.
 FIGURE_CASES = list(range(len(CASES)))
 

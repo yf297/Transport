@@ -152,7 +152,7 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
             times = points.T.unique().tolist()
             middle = len(times) // 2
 
-            ax = fig.add_subplot(grid[0, col], projection=plot.map_projection(points))
+            ax = fig.add_subplot(grid[0, col], projection=points.proj)
             extent = plot.map_extent(winds[col])
             arrows = plot.draw_velocity(
                 ax,
