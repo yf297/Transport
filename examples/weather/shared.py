@@ -1,12 +1,14 @@
 """What the scripts of the weather example share: the cases, the saved fits and the tables.
 
 The data are those of `settings.DATA`, HRRR or GOES, and its name is the folder
-of the saved fits and of the figures and tables. A fit script saves its fit in that
-folder of results/ as two files, such as transport.json and
-transport.pt. The first holds the time of the fit, the settings it was made with and what
-it found for each case. The second holds the estimated winds. A script that reads a saved
-fit stops if those settings are no longer the ones in settings.py, so every table and
-figure is of the cases, the seed and the settings in that file.
+of the saved cases and fits and of the figures and tables. `cases.py` loads the cases
+from the data and saves them in that folder of results/ as cases.json and cases.pt, and
+every other script reads them from there. A fit script saves its fit there in the same
+way, as two files such as transport.json and transport.pt. The first holds the time of
+the fit, the settings it was made with and what it found for each case. The second holds
+the estimated winds. A script that reads a saved file stops if those settings are no
+longer the ones in settings.py, so every table and figure is of the cases, the seed and
+the settings in that file.
 """
 
 import datetime
@@ -188,9 +190,11 @@ def load_fit(name, chosen):
     to run. The fits read this way are then all of the same cases and the same seed.
     """
     script = f"fit_{name}.py"
+    if name == "cases":
+        script = "cases.py"
     path = RESULTS / f"{name}.json"
     if not path.exists():
-        sys.exit(f"There is no saved fit {path}: run {script}.")
+        sys.exit(f"There is no saved {path}: run {script}.")
     with open(path) as file:
         saved = json.load(file)
     # A file holds lists where settings.py may hold tuples, so the settings are compared
@@ -199,9 +203,35 @@ def load_fit(name, chosen):
     for setting, value in chosen.items():
         if saved["settings"].get(setting) != value:
             sys.exit(f"{setting} in settings.py is not that of {path.name}: run {script}.")
-    estimates = torch.load(RESULTS / f"{name}.pt")
+    # The saved cases are samples, Python objects, which this allows.
+    estimates = torch.load(RESULTS / f"{name}.pt", weights_only=False)
     print(f"read {path.name}, saved at {saved['time']}", flush=True)
     return saved, estimates
+
+
+# ----------------------------------------------------------------------------- saved cases
+
+
+def save_cases(samples):
+    """Save the loaded cases in the data's folder of results/, as cases.json and cases.pt.
+
+    `samples` holds the (scalar, wind) of each case by its key. The first file holds the
+    time and the data settings the cases were loaded with, and the second the samples.
+    """
+    cases = []
+    for key in samples:
+        cases.append({"key": key})
+    save_fit("cases", data_settings(), cases, samples)
+
+
+def read_cases():
+    """Return the saved (scalar, wind) of each case by its key.
+
+    The script stops if there are no saved cases, or if they were loaded with other data
+    settings than those in settings.py now, and names cases.py to run.
+    """
+    saved, samples = load_fit("cases", data_settings())
+    return samples
 
 
 # ----------------------------------------------------------------------------- tables

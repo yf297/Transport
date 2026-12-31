@@ -10,7 +10,7 @@ import os
 # folder set the environment variable; without it, the data are HRRR.
 DATA = os.environ.get("DATA", "hrrr")
 # Side of each region, in km.
-SIDE = 1500
+SIDE = 1200
 # Hours after the first image.
 HOURS = 4
 # HRRR only: hours from the start of the run to the first image. LEAD + HOURS is at most 18.
@@ -25,7 +25,9 @@ VARIABLE = "dewpoint"
 # bands, from the upper to the lower troposphere.
 HRRR_CASES = [
     # {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 400},
-    {"place": "Carolina", "center": (-85, 33), "date": "2024-09-18", "hour": 6, "level": 500},
+    {"place": "Carolina", "center": (-85, 34), "date": "2024-09-18", "hour": 6, "level": 500},
+    {"place": "Carolina", "center": (-85, 35), "date": "2024-09-18", "hour": 6, "level": 500},
+
     # {"place": "Carolina", "center": (-84, 32), "date": "2024-09-18", "hour": 6, "level": 600},
 ]
 GOES_CASES = [
@@ -38,8 +40,8 @@ FIGURE_CASES = list(range(len(CASES)))
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `fit_transport.py`.
 
-FLOW = {"hidden": 96, "depth": 4, "n_blocks": 8}
-WARP = {"hidden": 96, "depth": 2, "n_blocks": 2}
+FLOW = {"hidden": 128, "depth": 4, "n_blocks": 6}
+WARP = {"hidden": 64, "depth": 2, "n_blocks": 3}
 MODEL = {
     "smoothness": 1.5,
     "time_lengthscale_hours": 12,

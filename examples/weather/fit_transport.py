@@ -2,7 +2,8 @@
 
     python examples/weather/fit_transport.py
 
-The cases and every setting are in settings.py. Every case is fit with the settings. If
+The cases and every setting are in settings.py, and the cases are read as `cases.py`
+saved them. Every case is fit with the settings. If
 `settings.PURE`, it is fit again with the lengthscale of time fixed at infinity, the pure
 transport model. The fit goes to the data's folder of results/: the settings it was made
 with and the fitted values of each case in transport.json, and the estimated winds in
@@ -59,13 +60,14 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
 
 def fit():
     """Fit the transport model to every case and save the fit."""
+    samples = shared.read_cases()
     cases = []
     estimates = {}
     pure_estimates = {}
     for case in settings.CASES:
         key = shared.case_key(case)
-        scalar, wind = shared.load_case(case)
-        print("\nTransport model", flush=True)
+        scalar, wind = samples[key]
+        print(f"\n{key}: transport model", flush=True)
         # `fit_transport` sets the seed, so a fit depends on no fit before it, and the two
         # fits of a case start from the same flow.
         time_lengthscale_hours = settings.MODEL["time_lengthscale_hours"]

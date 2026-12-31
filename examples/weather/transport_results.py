@@ -4,8 +4,8 @@
 
 Nothing is fit here. The fit is the one `fit_transport.py` saved in the data's folder of
 results/, and the script stops if there is none, or if it was not made with the settings
-in settings.py. Each case is loaded again for its wind, which gives the RMSE of the saved
-estimate. The table of the fits (fit_table.tex) and the figure of the estimate
+in settings.py. The cases are read as `cases.py` saved them, for their wind, which gives
+the RMSE of the saved estimate. The table of the fits (fit_table.tex) and the figure of the estimate
 (estimate.pdf) go to the data's folder of paper/generated. This needs no GPU.
 """
 
@@ -248,6 +248,7 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
 def results():
     """Read the saved fit, write the table of the fits and draw the figure of the estimate."""
     fit, saved = shared.load_fit("transport", shared.transport_settings())
+    samples = shared.read_cases()
 
     labels = shared.case_labels()
     summaries = []
@@ -257,7 +258,7 @@ def results():
     # The saved fit has the cases of settings.py, in their order.
     for label, case, fitted in zip(labels, settings.CASES, fit["cases"]):
         key = fitted["key"]
-        scalar, wind = shared.load_case(case)
+        scalar, wind = samples[key]
         estimate = transport.VelocitySample(wind.points, saved["estimates"][key], wind.units)
         summary = {
             "label": label,

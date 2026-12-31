@@ -3,12 +3,12 @@
     python examples/weather/comparison.py
 
 Nothing is fit here. The fits are those `fit_transport.py` and `fit_optical_flow.py` saved
-in the data's folder of results/. The script stops if one is missing, or if one was not
-made with the settings in settings.py, so the fits compared are all of the same cases and
-the same seed.
+in the data's folder of results/, and the cases are read as `cases.py` saved them. The
+script stops if a file is missing, or if one was not made with the settings in
+settings.py, so the fits compared are all of the same cases and the same seed.
 
-The methods are compared on the common set of each case, the points where optical flow
-has an estimate: every grid point of every image but the first.
+The methods are compared on the common set of each case: the points of the data's wind
+from the second image on, where optical flow has an estimate.
 
 TV-L1 has one RMSE for each attachment. All are drawn. The figure (comparison.pdf) goes to
 the data's folder of paper/generated. This needs no GPU.
@@ -207,10 +207,12 @@ def compare():
         shared.optical_flow_settings(),
     )
 
+    samples = shared.read_cases()
+
     summaries = []
     for case in settings.CASES:
         key = shared.case_key(case)
-        scalar, wind = shared.load_case(case)
+        scalar, wind = samples[key]
         estimate = transport.VelocitySample(
             wind.points,
             transport_saved["estimates"][key],

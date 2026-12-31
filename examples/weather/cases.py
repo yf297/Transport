@@ -2,10 +2,11 @@
 
     python examples/weather/cases.py
 
-The cases are those of settings.py. Each is loaded, and the figure of the cases
-(cases.pdf) and their table (cases_table.tex) go to the data's folder of paper/generated.
-The table is also printed, with the place, the RMS wind and the maximum wind speed of each
-case, so that a day can be judged before it is fit. This needs no GPU and no saved fit.
+The cases are those of settings.py. Each is loaded from the data and saved in the data's
+folder of results/, where the other scripts read it. The figure of the cases (cases.pdf)
+and their table (cases_table.tex) go to the data's folder of paper/generated. The table is
+also printed, with the place, the RMS wind and the maximum wind speed of each case, so
+that a day can be judged before it is fit. This needs no GPU and no saved fit.
 """
 
 import sys
@@ -188,11 +189,15 @@ def cases():
     summaries = []
     scalars = []
     winds = []
+    samples = {}
     for case in settings.CASES:
         scalar, wind = shared.load_case(case)
         summaries.append(describe(case, wind))
         scalars.append(scalar)
         winds.append(wind)
+        samples[shared.case_key(case)] = (scalar, wind)
+    # The other scripts read the cases from here, and do not load them again.
+    shared.save_cases(samples)
 
     folder = shared.GENERATED
     folder.mkdir(parents=True, exist_ok=True)
