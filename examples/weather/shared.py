@@ -72,7 +72,8 @@ def case_labels():
 def load_case(case):
     """Load the scalar and the wind of one case, and print its size and how fast the wind is."""
     name = case_key(case)
-    side = case.get("side", settings.SIDE)
+    width = case.get("width", settings.WIDTH)
+    height = case.get("height", settings.HEIGHT)
     date = f"{case['date']} {case['hour']:02d}:00"
     if settings.DATA == "hrrr":
         scalar, wind = transport.hrrr.load(
@@ -81,7 +82,8 @@ def load_case(case):
             hours=settings.HOURS,
             level=case["level"],
             center=case["center"],
-            side=side,
+            width=width,
+            height=height,
             variable=settings.HRRR["variable"],
         )
     else:
@@ -90,7 +92,8 @@ def load_case(case):
             hours=settings.HOURS,
             band=case["level"],
             center=case["center"],
-            side=side,
+            width=width,
+            height=height,
         )
         # The derived motion winds are relative to the ground, and the flow is in the
         # satellite's projection, so they are converted to it.
@@ -119,8 +122,8 @@ def rmse(estimate, wind):
 def data_settings():
     """Return the settings every fit depends on: the data set's block, and the seed.
 
-    A case's key holds its place, its day, its hour and its level. Its center and its
-    side are held beside it.
+    A case's key holds its place, its day, its hour and its level. Its center, its width
+    and its height are held beside it.
     """
     chosen = {"DATA": settings.DATA, "SEED": settings.SEED}
     for name, value in settings.DATA_SETTINGS.items():
@@ -131,7 +134,8 @@ def data_settings():
         described = {
             "key": case_key(case),
             "center": list(case["center"]),
-            "side_km": case.get("side", settings.SIDE),
+            "width_km": case.get("width", settings.WIDTH),
+            "height_km": case.get("height", settings.HEIGHT),
         }
         cases.append(described)
     chosen["cases"] = cases

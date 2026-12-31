@@ -17,13 +17,13 @@ from .hrrr import PLATE_CARREE
 METERS_PER_DEGREE = 111195.0
 
 
-def load(date, hours, band, center, side, every=6):
+def load(date, hours, band, center, width, height, every=6):
     """Load band imagery and derived motion winds for `hours` hours from `date`.
 
-    Both samples cover a square `side` km wide in the satellite's projection, centered on
-    `center` (longitude, latitude), with times in seconds since `date`. The projection is
-    foreshortened away from the point below the satellite, so the square covers more
-    ground than `side` km.
+    Both samples cover a rectangle `width` km wide and `height` km high in the satellite's
+    projection, centered on `center` (longitude, latitude), with times in seconds since
+    `date`. The projection is foreshortened away from the point below the satellite, so
+    the rectangle covers more ground than its sides say.
 
     The imagery keeps every `every`-th CONUS frame, which are 5 minutes apart, on its 2 km
     pixels: thin it with `imagery.grid_subsample(factor)`. The winds are the DMW vectors
@@ -46,11 +46,12 @@ def load(date, hours, band, center, side, every=6):
     ds = ds.assign_coords(x=ds.x * height, y=ds.y * height)
     proj = ds.metpy.parse_cf("CMI").metpy.cartopy_crs
     center_x, center_y = proj.transform_point(*center, PLATE_CARREE)
-    half = side * KM / 2
-    left = center_x - half
-    right = center_x + half
-    bottom = center_y - half
-    top = center_y + half
+    half_width = width * KM / 2
+    half_height = height * KM / 2
+    left = center_x - half_width
+    right = center_x + half_width
+    bottom = center_y - half_height
+    top = center_y + half_height
     # The y coordinates run from top to bottom.
     ds = ds.sel(x=slice(left, right), y=slice(top, bottom))
     x = _tensor(ds.x.values)

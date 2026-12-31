@@ -26,13 +26,14 @@ _SCALARS = {
 }
 
 
-def load(date, lead, hours, level, center, side, variable="dewpoint"):
+def load(date, lead, hours, level, center, width, height, variable="dewpoint"):
     """Load a scalar and the wind at `date` and at every hour after it for `hours` hours.
 
     Every frame is a forecast of one run, the one that started `lead` hours before `date`.
     HRRR starts a run every hour. With a `lead` of 0 the first frame is the analysis of
     the run, its starting state. Both samples are on one grid, every point of HRRR's grid in
-    a square `side` km wide centered on `center` (longitude, latitude). A sample is thinned
+    a rectangle `width` km wide and `height` km high centered on `center` (longitude,
+    latitude), with its sides along the grid's axes. A sample is thinned
     with `grid_subsample(factor)`. `level` is in millibars. `variable` is "dewpoint" or
     "water_vapor", the specific humidity in grams of water vapor per kilogram of air.
     """
@@ -62,11 +63,12 @@ def load(date, lead, hours, level, center, side, variable="dewpoint"):
     ds = ds.assign_coords(x=("x", row[:, 0]), y=("y", column[:, 1]))
 
     center_x, center_y = LAMBERT.transform_point(*center, PLATE_CARREE)
-    half = side * KM / 2
+    half_width = width * KM / 2
+    half_height = height * KM / 2
     # The y coordinates run from top to bottom.
     ds = ds.sel(
-        x=slice(center_x - half, center_x + half),
-        y=slice(center_y + half, center_y - half),
+        x=slice(center_x - half_width, center_x + half_width),
+        y=slice(center_y + half_height, center_y - half_height),
     )
 
     T = torch.arange(hours + 1, dtype=torch.float32) * HOUR
