@@ -50,7 +50,7 @@ is below 1, like the blocks of the flow. Replaced by affine couplings and twists
   `transport/model/neural.py`. The shrinking helpers they call are in `flow/`.
 
 To bring it back, put the two classes back in `transport/model/neural.py` in place of the
-present `NeuralWarp`, `WarpBlock`, `AffineCoupling` and `Twist`, with the shrinking
+present `NeuralWarp`, `WarpBlock`, `Coupling` and `Twist`, with the shrinking
 helpers from `flow/residual_flow.py`.
 
 ## flow
