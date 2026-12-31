@@ -23,9 +23,8 @@ HRRR = {
     "lead": 3,
     "variable": "dewpoint",
     "cases": [
-        {"place": "Carolina", "center": (-85, 35), "date": "2024-09-18", "hour": 6, "level": 500},
-        {"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 750},
-        {"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 850},
+        {"place": "Carolina", "center": (-84, 35), "date": "2024-09-18", "hour": 6, "level": 500},
+        #{"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 850},
     ],
 }
 # GOES: 2 km, an image every half hour, the derived motion winds where they are. A case's
@@ -67,7 +66,10 @@ FIT = {
     # Points drawn at every step, shared equally among the images, at positions drawn
     # afresh in each. None fits all the points at every step.
     "batch_size": 6500,
-    "max_steps": 600,
+    # Steps on the first image alone, for the warp, the scale and the noise, before the
+    # steps of the full fit.
+    "spatial_steps": 0,
+    "steps": 600,
     "lr_flow": 0.005,
     "lr_space": 0.002,
     "lr_scale": 0.04,
