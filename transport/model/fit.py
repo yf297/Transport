@@ -6,7 +6,7 @@ import torch
 
 from ..units import HOUR
 
-# The fraction of the steps over which the rates of the warp, the noise and the
+# The fraction of the steps over which the rates of the warp, the scale, the noise and the
 # lengthscale of time ramp up, before their cosine annealing.
 _RAMP = 0.1
 
@@ -20,13 +20,13 @@ def fit_scalar(
     max_steps=100,
     lr_flow=0.003,
     lr_space=0.001,
-    lr_variance=0.02,
+    lr_scale=0.02,
     lr_noise=0.02,
     lr_time=0.01,
     log_every=5,
     device="cpu",
 ):
-    """Fit the flow, the warp and the covariance of `gp` to a scalar by maximum likelihood.
+    """Fit the flow, the warp, the scale and the noise of `gp` to a scalar by maximum likelihood.
 
     A scalar on a grid is fit on every `factor`-th grid point along x and y. The fit takes
     `max_steps` steps of Adam, numbered from 1. Each step uses every point if
@@ -34,13 +34,13 @@ def fit_scalar(
     random, at every time. The scalar has the same positions at every time, time by time.
 
     There are five learning rates: `lr_flow` for the flow, `lr_space` for the warp,
-    `lr_variance` for the variance, `lr_noise` for the noise variance and `lr_time` for
-    the lengthscale of time. The first two decay linearly to zero over the steps. The
-    other three ramp up linearly over `_RAMP` of the steps, then follow cosine annealing
-    to zero.
+    `lr_scale` for the scale, `lr_noise` for the noise variance and `lr_time` for the
+    lengthscale of time. The first decays linearly to zero over the steps. The other four
+    ramp up linearly over `_RAMP` of the steps, then follow cosine annealing to zero.
 
-    Every `log_every` steps the fit is reported, with the time since it started, and the
-    RMSE against the velocity `reference` if there is one. A reference on a grid is thinned as the scalar is. A
+    Every `log_every` steps the fit is reported, with the time since it started, the
+    spread of the standard deviation over the points, and the RMSE against the velocity
+    `reference` if there is one. A reference on a grid is thinned as the scalar is. A
     reference at the points of the scalar is scored on the points the step used, and one
     at other points on all of them.
     """
@@ -57,14 +57,9 @@ def fit_scalar(
     n_positions = len(Z) // n_times
     first_rows = torch.arange(n_times) * n_positions
 
-    # The frozen lengthscale of the kernel is left out, so this is the variance alone.
-    variance_parameters = []
-    for parameter in gp.covar_module.parameters():
-        if parameter.requires_grad:
-            variance_parameters.append(parameter)
     noise_parameters = list(gp.likelihood.parameters())
     time_parameters = [gp.log_time_lengthscale]
-    # The flow has its rate decay linearly from the start. The warp, the variance, the noise
+    # The flow has its rate decay linearly from the start. The warp, the scale, the noise
     # and the lengthscale of time ramp up over `_RAMP` of the steps first, then follow
     # cosine annealing.
     fast = torch.optim.Adam(
@@ -75,7 +70,7 @@ def fit_scalar(
     slow = torch.optim.Adam(
         [
             {"params": gp.warp.parameters(), "lr": lr_space},
-            {"params": variance_parameters, "lr": lr_variance},
+            {"params": gp.scale.parameters(), "lr": lr_scale},
             {"params": noise_parameters, "lr": lr_noise},
             {"params": time_parameters, "lr": lr_time},
         ]
@@ -112,7 +107,7 @@ def fit_scalar(
         if log_every and (step % log_every == 0 or step == max_steps):
             elapsed = time.perf_counter() - started
             print(f"Step {step}, {elapsed:.0f} s")
-            _report_gp(gp, scalar)
+            _report_gp(gp, scalar, TXY)
             if reference is not None:
                 reference_rows = None
                 if len(reference.values) == len(Z):
@@ -124,13 +119,25 @@ def fit_scalar(
     gp.cpu()
 
 
-def _report_gp(gp, scalar):
-    """Print the lengthscale of time, and the noise as a fraction of the starting variance."""
+def _report_gp(gp, scalar, TXY):
+    """Print the lengthscale of time, the noise fraction, and the spread of the standard deviation.
+
+    The noise fraction is the variance of the noise over that of the signal, the same at
+    every point. The standard deviation is at the points `TXY (N, 3)` of the scalar, in
+    model units, and its 5th, 50th and 95th percentiles show how much it varies.
+    """
     time = _quantity(gp.time_lengthscale, scalar.points.time_units)
     if scalar.points.time_units == "s":
         time = _quantity(gp.time_lengthscale / HOUR, "hours")
     print(f"  Lengthscale in time: {time}")
     print(f"  Noise fraction: {gp.likelihood.noise.item():.4g}")
+    sd = gp.standard_deviation(TXY)
+    levels = torch.tensor([0.05, 0.5, 0.95], device=sd.device)
+    low, middle, high = torch.quantile(sd, levels).tolist()
+    spread = f"{low:.4g}, {middle:.4g}, {high:.4g}"
+    if scalar.units is not None:
+        spread = f"{spread} {scalar.units}"
+    print(f"  Standard deviation at the 5th, 50th and 95th percentiles: {spread}")
 
 
 def _report_error(flow, reference, rows):

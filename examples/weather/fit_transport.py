@@ -35,9 +35,11 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
     scaling = transport.Scaling(scalar.points)
     flow = transport.NeuralFlow(scaling, **settings.FLOW)
     warp = transport.NeuralWarp(**settings.WARP)
+    scale = transport.NeuralScale(**settings.SCALE)
     gp = transport.TransportGP(
         flow=flow,
         warp=warp,
+        scale=scale,
         smoothness=settings.MODEL["smoothness"],
         mean=scalar.mean(),
         variance=scalar.variance(),
@@ -51,7 +53,6 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
     flow.cpu()
 
     fitted = {
-        "variance": gp.variance,
         "time_lengthscale_hours": gp.time_lengthscale / HOUR,
         "noise_variance": gp.noise_variance,
     }

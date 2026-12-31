@@ -1,4 +1,4 @@
-"""Neural networks of the transport model: the flow, and the warp of its labels."""
+"""Neural networks of the transport model: the flow, the warp of its labels, and the scale."""
 
 import torch
 from torch import nn
@@ -208,3 +208,31 @@ class WarpBlock(nn.Module):
         """Return the new positions `(N, 2)` of positions `XY (N, 2)`."""
         shrink = _shrink_factor(self)
         return XY + shrink * self.network(XY)
+
+
+class NeuralScale(nn.Module):
+    """The log of a scale of the scalar that varies with the label: a tanh network.
+
+    The network has `depth` hidden layers of width `hidden`. `depth` is at least 1. It
+    starts at zero, so the scale is 1 everywhere, and the bias of its last layer is the
+    log of the overall scale.
+    """
+
+    def __init__(self, hidden=16, depth=1):
+        super().__init__()
+        layers = []
+        width = 2
+        for layer in range(depth):
+            layers.append(nn.Linear(width, hidden))
+            layers.append(nn.Tanh())
+            width = hidden
+        self.network = nn.Sequential(*layers)
+        self.last = nn.Linear(hidden, 1)
+        nn.init.zeros_(self.last.weight)
+        nn.init.zeros_(self.last.bias)
+
+    def forward(self, XY):
+        """Return the log of the scale `(N,)` at labels `XY (N, 2)`."""
+        features = self.network(XY)
+        log_scale = self.last(features)
+        return log_scale[:, 0]

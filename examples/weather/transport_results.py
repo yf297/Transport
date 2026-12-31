@@ -50,13 +50,12 @@ def fit_table(summaries):
     """
     head = [
         "Case",
-        "$\\hat\\sigma^2$",
         "$\\hat l_0$",
         "$\\hat\\tau^2$",
         "RMS",
         "RMSE",
     ]
-    align = "lccccc"
+    align = "lcccc"
 
     rows = []
     for i, s in enumerate(summaries):
@@ -73,7 +72,6 @@ def fit_table(summaries):
             rows.append("\\midrule")
         cells = [
             s["label"],
-            f"{s['variance']:.1f}",
             f"{s['time_lengthscale_hours']:.1f}",
             power_of_ten(s["noise_variance"]),
             f"{s['rms']:.2f}",
@@ -84,7 +82,6 @@ def fit_table(summaries):
             continue
         cells = [
             "",
-            f"{pure['variance']:.1f}",
             "$\\infty$",
             power_of_ten(pure["noise_variance"]),
             "",
@@ -262,7 +259,6 @@ def results():
         estimate = transport.VelocitySample(wind.points, saved["estimates"][key], wind.units)
         summary = {
             "label": label,
-            "variance": fitted["variance"],
             "time_lengthscale_hours": fitted["time_lengthscale_hours"],
             "noise_variance": fitted["noise_variance"],
             "rms": wind.speed().rms(),
@@ -272,7 +268,6 @@ def results():
             pure_values = saved["pure_estimates"][key]
             pure_estimate = transport.VelocitySample(wind.points, pure_values, wind.units)
             summary["pure"] = {
-                "variance": fitted["pure"]["variance"],
                 "noise_variance": fitted["pure"]["noise_variance"],
                 "rmse": shared.rmse(pure_estimate, wind),
             }

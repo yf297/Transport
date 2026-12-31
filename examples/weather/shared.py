@@ -147,6 +147,7 @@ def transport_settings():
     chosen = data_settings()
     chosen["FLOW"] = settings.FLOW
     chosen["WARP"] = settings.WARP
+    chosen["SCALE"] = settings.SCALE
     chosen["MODEL"] = settings.MODEL
     chosen["FIT"] = settings.FIT
     chosen["PURE"] = settings.PURE

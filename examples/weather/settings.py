@@ -17,7 +17,7 @@ DATA = os.environ.get("DATA", "hrrr")
 # start of the run to the first image, and lead + hours is at most 18. `variable` is
 # "water_vapor" or "dewpoint". A case's `level` is in mb.
 HRRR = {
-    "width": 1140,
+    "width": 900,
     "height": 900,
     "hours": 4,
     "lead": 3,
@@ -52,8 +52,9 @@ FIGURE_CASES = list(range(len(CASES)))
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `fit_transport.py`.
 
-FLOW = {"hidden": 96, "depth": 3, "n_blocks": 6}
+FLOW = {"hidden": 96, "depth": 4, "n_blocks": 6}
 WARP = {"hidden": 48, "depth": 2, "n_blocks": 2}
+SCALE = {"hidden": 32, "depth": 1}
 MODEL = {
     "smoothness": 1.5,
     "time_lengthscale_hours": 12,
@@ -64,16 +65,17 @@ MODEL = {
 PURE = False
 FIT = {
     # Fit every factor-th grid point along x and y.
-    "factor": 3,
-    # None fits all the points at every step.
+    "factor": 1,
+    # Positions drawn at every time, so a step uses this many points times the number of
+    # images. None fits all the points at every step.
     "spatial_batch_size": 1600,
     "max_steps": 600,
     "lr_flow": 0.005,
     "lr_space": 0.002,
-    "lr_variance": 0.04,
+    "lr_scale": 0.04,
     "lr_noise": 0.04,
     "lr_time": 0.02,
-    "log_every": 100,
+    "log_every": 50,
 }
 
 # ----------------------------------------------------------------------------- optical flow
