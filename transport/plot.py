@@ -170,6 +170,9 @@ def _panel(ax, points, time, extent):
     left, right, bottom, top = extent
     ax.set(xlim=(left, right), ylim=(bottom, top), aspect="equal")
     ax.set_facecolor(_MAP["sea"])
+    # The map and the scalar are saved as one image, which a viewer opens quickly. The
+    # arrows, above this, stay sharp at any zoom.
+    ax.set_rasterization_zorder(2)
     ax.text(0, _TITLE_HEIGHT, points.time_label(time), transform=ax.transAxes)
     if points.proj is None:
         ax.set(xlabel="x", ylabel="y")

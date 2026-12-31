@@ -27,6 +27,10 @@ def fit_scalar(
     There are four learning rates: `lr_flow` for the flow, `lr_warp` for the warp,
     `lr_variance` for the variance and the noise variance together, and
     `lr_time_lengthscale` for the lengthscale of time.
+
+    Every `log_every` steps the fit is reported, with the RMSE against the velocity
+    `reference` if there is one. The reference is at the points of the scalar, and that
+    RMSE is of the points the step used.
     """
     TXY = gp.flow.scaling.to_model(scalar.points).to(device)
     Z = gp.standardize(scalar.values).to(device)
@@ -47,12 +51,14 @@ def fit_scalar(
 
     for step in range(1, max_steps + 1):
         optimizer.zero_grad()
+        rows = None
         if batch_size is None:
             loss = gp.loss(TXY, Z)
         else:
             # Drawn on the CPU, so a seed gives the same batches on any device.
-            rows = torch.randperm(len(TXY))[:batch_size].to(device)
-            loss = gp.loss(TXY[rows], Z[rows])
+            rows = torch.randperm(len(TXY))[:batch_size]
+            batch = rows.to(device)
+            loss = gp.loss(TXY[batch], Z[batch])
         loss.backward()
         optimizer.step()
         scheduler.step()
@@ -62,7 +68,7 @@ def fit_scalar(
             _report_rates(optimizer)
             _report_gp(gp, scalar)
             if reference is not None:
-                _report_error(gp.flow, reference)
+                _report_error(gp.flow, reference, rows)
             print(flush=True)
 
     # The model returns to the CPU, where the results are used.
@@ -85,8 +91,14 @@ def _report_gp(gp, scalar):
     print(f"  Noise fraction: {gp.likelihood.noise.item():.4g}")
 
 
-def _report_error(flow, reference):
-    """Print the RMS of the reference and the vector RMSE, overall and at each time."""
+def _report_error(flow, reference, rows):
+    """Print the RMS of the reference and the vector RMSE, overall and at each time.
+
+    `rows` holds the points of the step's batch, or None when the step used every point.
+    """
+    if rows is not None:
+        points = reference.points.replace(reference.points.TXY[rows], None)
+        reference = reference.replace(points, reference.values[rows])
     estimate = flow.velocity(reference.points)
     speed = reference.speed()
     error = (reference - estimate).speed()

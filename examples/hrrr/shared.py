@@ -127,13 +127,6 @@ def optical_flow_settings():
     return chosen
 
 
-def drift_settings():
-    """Return the settings a fit of the drift model is made with."""
-    chosen = data_settings()
-    chosen["DRIFT"] = settings.DRIFT
-    return chosen
-
-
 # ----------------------------------------------------------------------------- saved fits
 
 
