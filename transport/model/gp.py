@@ -91,8 +91,8 @@ class TransportGP(gpytorch.Module):
 
 
 def exact():
-    """Return the setting that makes GPyTorch compute the likelihood exactly."""
-    # GPyTorch otherwise switches to approximate solves above 800 points.
+    """Return the settings that make GPyTorch compute the likelihood exactly, by Cholesky."""
+    # GPyTorch otherwise switches to conjugate gradients above 800 points.
     return gpytorch.settings.fast_computations(
         log_prob=False,
         covar_root_decomposition=False,

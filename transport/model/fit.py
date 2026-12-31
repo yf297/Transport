@@ -1,5 +1,7 @@
 """Fit of a transport GP to a scalar sample by maximum likelihood."""
 
+import time
+
 import torch
 
 from ..units import HOUR
@@ -37,8 +39,8 @@ def fit_scalar(
     other three ramp up linearly over `_RAMP` of the steps, then follow cosine annealing
     to zero.
 
-    Every `log_every` steps the fit is reported, with the RMSE against the velocity
-    `reference` if there is one. A reference on a grid is thinned as the scalar is. A
+    Every `log_every` steps the fit is reported, with the time since it started, and the
+    RMSE against the velocity `reference` if there is one. A reference on a grid is thinned as the scalar is. A
     reference at the points of the scalar is scored on the points the step used, and one
     at other points on all of them.
     """
@@ -67,15 +69,15 @@ def fit_scalar(
     # cosine annealing.
     fast = torch.optim.Adam(
         [
-            {"params": gp.flow.parameters(), "name": "flow", "lr": lr_flow},
+            {"params": gp.flow.parameters(), "lr": lr_flow},
         ]
     )
     slow = torch.optim.Adam(
         [
-            {"params": gp.warp.parameters(), "name": "space", "lr": lr_space},
-            {"params": variance_parameters, "name": "variance", "lr": lr_variance},
-            {"params": noise_parameters, "name": "noise", "lr": lr_noise},
-            {"params": time_parameters, "name": "time", "lr": lr_time},
+            {"params": gp.warp.parameters(), "lr": lr_space},
+            {"params": variance_parameters, "lr": lr_variance},
+            {"params": noise_parameters, "lr": lr_noise},
+            {"params": time_parameters, "lr": lr_time},
         ]
     )
     optimizers = [fast, slow]
@@ -88,6 +90,7 @@ def fit_scalar(
     ]
 
     print(f"Fitting {len(Z):,} points on {device}, {max_steps} steps", flush=True)
+    started = time.perf_counter()
     for step in range(1, max_steps + 1):
         for optimizer in optimizers:
             optimizer.zero_grad()
@@ -107,8 +110,8 @@ def fit_scalar(
             scheduler.step()
 
         if log_every and (step % log_every == 0 or step == max_steps):
-            print(f"Step {step}")
-            _report_rates(optimizers)
+            elapsed = time.perf_counter() - started
+            print(f"Step {step}, {elapsed:.0f} s")
             _report_gp(gp, scalar)
             if reference is not None:
                 reference_rows = None
@@ -119,14 +122,6 @@ def fit_scalar(
 
     # The model returns to the CPU, where the results are used.
     gp.cpu()
-
-
-def _report_rates(optimizers):
-    """Print the current learning rate of each group of parameters, one to a line."""
-    print("  Learning rates")
-    for optimizer in optimizers:
-        for group in optimizer.param_groups:
-            print(f"    {group['name']}: {group['lr']:.2g}")
 
 
 def _report_gp(gp, scalar):
