@@ -39,11 +39,13 @@ class TransportGP(gpytorch.models.ExactGP):
         self.mean = mean
         self.sd = math.sqrt(variance)
 
-        start = time_lengthscale / flow.scaling.time_scale
+        start = time_lengthscale / flow.scaling.time_scale.item()
         self.log_time_lengthscale = nn.Parameter(torch.tensor(math.log(start)))
 
         kernel = gpytorch.kernels.MaternKernel(nu=smoothness)
         kernel.lengthscale = 1.0
+        # The warp sets the scale of the labels, so the lengthscale stays fixed.
+        kernel.raw_lengthscale.requires_grad_(False)
         self.covar_module = gpytorch.kernels.ScaleKernel(kernel)
         self.covar_module.outputscale = 1.0
         self.likelihood.noise = noise_variance / variance
@@ -57,7 +59,7 @@ class TransportGP(gpytorch.models.ExactGP):
     @property
     def time_lengthscale(self):
         """The lengthscale of time, in the time units of the points."""
-        return self.log_time_lengthscale.exp().item() * self.flow.scaling.time_scale
+        return self.log_time_lengthscale.exp().item() * self.flow.scaling.time_scale.item()
 
     @property
     def noise_variance(self):

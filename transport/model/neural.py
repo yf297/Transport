@@ -95,13 +95,13 @@ class NeuralFlow(nn.Module):
         b_t + u b_x + v b_y = 0. The velocity (u, v) solves these two equations.
         """
         # The velocity is computed where the parameters are, `_CHUNK` points at a time.
-        device = self.blocks[0].time_bias.device
-        TXY = self.scaling.to_model(points).to(device)
+        device = next(self.parameters()).device
+        TXY = self.scaling(points.TXY.to(device))
         parts = []
         for start in range(0, len(TXY), _CHUNK):
-            parts.append(self._velocity(TXY[start : start + _CHUNK]).cpu())
-        UV = self.scaling.speed_scale * torch.cat(parts, dim=0)
-        return VelocitySample(points, UV, points.velocity_units)
+            UV = self.scaling.speed_scale * self._velocity(TXY[start : start + _CHUNK])
+            parts.append(UV.cpu())
+        return VelocitySample(points, torch.cat(parts, dim=0), points.velocity_units)
 
     def _velocity(self, TXY):
         """Return the velocity `(N, 2)` in model units at `TXY (N, 3)` in model units."""

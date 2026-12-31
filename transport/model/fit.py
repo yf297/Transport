@@ -46,16 +46,20 @@ def fit_scalar(
         scalar = scalar.grid_subsample(factor)
     if reference is not None and reference.points.grid is not None:
         reference = reference.grid_subsample(factor)
-    TXY = gp.flow.scaling.to_model(scalar.points).to(device)
+    gp.to(device)
+    gp.train()
+    TXY = gp.flow.scaling(scalar.points.TXY.to(device))
     Z = gp.standardize(scalar.values).to(device)
     # The points are time by time, so a position has the same row within every time.
     n_times = len(scalar.points.T.unique())
     n_positions = len(Z) // n_times
     first_rows = torch.arange(n_times) * n_positions
 
-    gp.to(device)
-    gp.train()
-    variance_parameters = list(gp.covar_module.parameters(recurse=False))
+    # The frozen lengthscale of the kernel is left out, so this is the variance alone.
+    variance_parameters = []
+    for parameter in gp.covar_module.parameters():
+        if parameter.requires_grad:
+            variance_parameters.append(parameter)
     noise_parameters = list(gp.likelihood.parameters())
     time_parameters = [gp.log_time_lengthscale]
     # The flow has its rate decay linearly from the start. The warp, the variance, the noise
