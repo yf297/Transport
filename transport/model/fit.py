@@ -6,9 +6,8 @@ import torch
 
 from ..units import HOUR
 
-# The fraction of the steps over which the rates of the warp, the scale, the noise and the
-# lengthscale of time ramp up, before their cosine annealing.
-_RAMP = 0.1
+# After the first steps, the warp and the scale train at this fraction of their rates.
+_LATER_FRACTION = 0.1
 # The number of batches drawn before the fit and kept, on which the likelihood is followed.
 _FIXED_BATCHES = 3
 
@@ -18,6 +17,7 @@ def fit_scalar(
     scalar,
     reference=None,
     batch_size=None,
+    first_steps=0,
     steps=100,
     lr_flow=0.003,
     lr_warp=0.001,
@@ -29,15 +29,19 @@ def fit_scalar(
 ):
     """Fit the flow, the warp, the scale and the noise of `gp` to a scalar by maximum likelihood.
 
-    The fit takes `steps` of Adam, numbered from 1. Each step uses every point if
-    `batch_size` is None, and otherwise about `batch_size` points: an equal share at every
-    time, at positions drawn at random, afresh at each time. The scalar has the same
-    positions at every time, time by time.
+    The fit takes `first_steps` of Adam on the first image alone, then `steps` on every
+    image, each numbered from 1. The first steps fit the warp and the scale, at rates
+    `lr_warp` and `lr_scale`, where the flow is the identity; 0 skips them. A first step
+    uses every point of the first image if `batch_size` is None, and otherwise
+    `batch_size` of its points, drawn at random at each step.
 
-    There are five learning rates: `lr_flow` for the flow, `lr_warp` for the warp,
-    `lr_scale` for the scale, `lr_noise` for the noise variance and `lr_time` for the
-    lengthscale of time. The first decays linearly to zero over the steps. The other four
-    ramp up linearly over `_RAMP` of the steps, then follow cosine annealing to zero.
+    The steps after fit every part. Each uses every point if `batch_size` is None, and
+    otherwise about `batch_size` points: an equal share at every time, at positions drawn
+    at random, afresh at each time. The scalar has the same positions at every time, time
+    by time. There are five learning rates, constant throughout: `lr_flow` for the flow,
+    `lr_warp` for the warp, `lr_scale` for the scale, `lr_noise` for the noise variance
+    and `lr_time` for the lengthscale of time. After first steps, the warp and the scale
+    continue at `_LATER_FRACTION` of their rates.
 
     Every `log_every` steps the fit is reported, with the time since it started, the log
     likelihood per point averaged over `_FIXED_BATCHES` batches drawn before the fit and
@@ -50,51 +54,67 @@ def fit_scalar(
     gp.train()
     TXY = gp.flow.scaling(scalar.points.TXY.to(device))
     Z = gp.standardize(scalar.values).to(device)
-    # The points are time by time, so a position has the same row within every time.
+    # The points are time by time, so a position has the same row within every time, and
+    # the first image holds the first rows.
     n_times = len(scalar.points.T.unique())
     n_positions = len(Z) // n_times
     first_rows = torch.arange(n_times) * n_positions
     # The batches the likelihood is followed on: every point when every step uses every
     # point, and otherwise batches drawn like a step's and kept.
     fixed = [torch.arange(len(Z), device=device)]
+    fixed_first = [torch.arange(n_positions, device=device)]
     if batch_size is not None:
         per_time = round(batch_size / n_times)
         fixed = []
+        fixed_first = []
         for _ in range(_FIXED_BATCHES):
             fixed.append(_draw_batch(n_times, n_positions, first_rows, per_time).to(device))
+            fixed_first.append(_draw_batch(1, n_positions, first_rows, batch_size).to(device))
+
+    if first_steps > 0:
+        first = torch.optim.Adam(
+            [
+                {"params": gp.warp.parameters(), "lr": lr_warp},
+                {"params": gp.scale.parameters(), "lr": lr_scale},
+            ]
+        )
+        print(f"Fitting the warp and the scale on the first image, {first_steps} steps", flush=True)
+        started = time.perf_counter()
+        for step in range(1, first_steps + 1):
+            first.zero_grad()
+            if batch_size is None:
+                loss = gp.loss(TXY[:n_positions], Z[:n_positions])
+            else:
+                batch = _draw_batch(1, n_positions, first_rows, batch_size).to(device)
+                loss = gp.loss(TXY[batch], Z[batch])
+            loss.backward()
+            first.step()
+
+            if log_every and (step % log_every == 0 or step == first_steps):
+                elapsed = time.perf_counter() - started
+                print(f"First step {step}, {elapsed:.0f} s")
+                _report_likelihood(gp, TXY, Z, fixed_first)
+                _report_gp(gp, scalar, TXY)
+                print(flush=True)
+        lr_warp = _LATER_FRACTION * lr_warp
+        lr_scale = _LATER_FRACTION * lr_scale
 
     noise_parameters = list(gp.likelihood.parameters())
     time_parameters = [gp.log_time_lengthscale]
-    # The flow has its rate decay linearly from the start. The warp, the scale, the noise
-    # and the lengthscale of time ramp up over `_RAMP` of the steps first, then follow
-    # cosine annealing.
-    fast = torch.optim.Adam(
+    optimizer = torch.optim.Adam(
         [
             {"params": gp.flow.parameters(), "lr": lr_flow},
-        ]
-    )
-    slow = torch.optim.Adam(
-        [
             {"params": gp.warp.parameters(), "lr": lr_warp},
             {"params": gp.scale.parameters(), "lr": lr_scale},
             {"params": noise_parameters, "lr": lr_noise},
             {"params": time_parameters, "lr": lr_time},
         ]
     )
-    optimizers = [fast, slow]
-    ramp_steps = round(_RAMP * steps)
-    ramp = torch.optim.lr_scheduler.LinearLR(slow, start_factor=0.01, total_iters=ramp_steps)
-    annealing = torch.optim.lr_scheduler.CosineAnnealingLR(slow, T_max=steps - ramp_steps)
-    schedulers = [
-        torch.optim.lr_scheduler.PolynomialLR(fast, total_iters=steps, power=1),
-        torch.optim.lr_scheduler.SequentialLR(slow, [ramp, annealing], milestones=[ramp_steps]),
-    ]
 
     print(f"Fitting {len(Z):,} points on {device}, {steps} steps", flush=True)
     started = time.perf_counter()
     for step in range(1, steps + 1):
-        for optimizer in optimizers:
-            optimizer.zero_grad()
+        optimizer.zero_grad()
         rows = None
         if batch_size is None:
             loss = gp.loss(TXY, Z)
@@ -103,10 +123,7 @@ def fit_scalar(
             batch = rows.to(device)
             loss = gp.loss(TXY[batch], Z[batch])
         loss.backward()
-        for optimizer in optimizers:
-            optimizer.step()
-        for scheduler in schedulers:
-            scheduler.step()
+        optimizer.step()
 
         if log_every and (step % log_every == 0 or step == steps):
             elapsed = time.perf_counter() - started

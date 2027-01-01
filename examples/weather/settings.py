@@ -24,8 +24,8 @@ HRRR = {
     "variable": "dewpoint",
     "cases": [
         {"place": "Carolina", "center": (-84, 35), "date": "2024-09-18", "hour": 6, "level": 500},
-        {"place": "Carolina", "center": (-86, 35), "date": "2024-09-22", "hour": 6, "level": 400},
-        {"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 850, "smoothness" : 0.5}
+        #{"place": "Carolina", "center": (-86, 35), "date": "2024-09-22", "hour": 6, "level": 400},
+        #{"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 850, "smoothness" : 0.5}
         ],
 }
 # GOES: 2 km, an image every half hour, the derived motion winds where they are. A case's
@@ -53,8 +53,8 @@ FIGURE_CASES = list(range(len(CASES)))
 # After a change here, run `fit_transport.py`.
 
 FLOW = {"hidden": 24, "depth": 2, "n_blocks": 6}
-WARP = {"hidden": 24, "depth": 2, "n_blocks": 4}
-SCALE = {"hidden": 32, "depth": 2}
+WARP = {"hidden": 24, "depth": 2, "n_blocks": 3}
+SCALE = {"hidden": 24, "depth": 2}
 # A case may give its own `smoothness`, in place of the one here.
 MODEL = {
     "smoothness": 1.5,
@@ -66,15 +66,17 @@ MODEL = {
 PURE = False
 FIT = {
     # Points drawn at every step, shared equally among the images, at positions drawn
-    # afresh in each. None fits all the points at every step.
+    # afresh in each. None fits all the points at every step. `first_steps` fit the warp and
+    # the scale on the first image alone before `steps` fit everything; 0 skips them.
     "batch_size": 6000,
+    "first_steps": 0,
     "steps": 600,
-    "lr_flow": 0.006,
-    "lr_warp": 0.004,
-    "lr_scale": 0.04,
-    "lr_noise": 0.04,
-    "lr_time": 0.04,
-    "log_every": 200,
+    "lr_flow": 0.004,
+    "lr_warp": 0.002,
+    "lr_scale": 0.02,
+    "lr_noise": 0.02,
+    "lr_time": 0.02,
+    "log_every": 50,
 }
 
 # ----------------------------------------------------------------------------- optical flow
