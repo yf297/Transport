@@ -105,26 +105,13 @@ def rms_at_images(speed):
     return curve
 
 
-def figure_estimate(labels, winds, estimates, pure_estimates):
-    """Draw Figure 2: the wind and the estimate of each case at its middle image, and the RMSE.
+def error_curves(winds, estimates, pure_estimates):
+    """Return the RMS of each wind and the RMSE of each estimate at every image, and a top.
 
-    `labels`, `winds`, `estimates` and `pure_estimates` hold the name, the data's wind, the
-    estimate and the estimate of the pure transport model of each case drawn. A case is
-    one row.
-
-    The first column draws the data's wind at the middle image, under its time, and the
-    second the estimate there, in orange. Their arrows are at the same places, and a key
-    above the first panel gives their length.
-
-    The third column draws the RMSE of the estimate at every image. The RMSE of the pure
-    transport model is a dashed line, and `pure_estimates` is None when that model was not
-    fit. A gray line is the RMS of the data's wind at every image. A ring marks the middle
-    image on every line. The panels share one range, and the legend is below them, clear
-    of the lines. Return the figure.
+    The lists hold one curve per case: the RMS of the data's wind, the RMSE of the estimate
+    and the RMSE of the pure transport model's estimate, which is empty when that model was
+    not fit. The top is a little above every curve, for the panels to share.
     """
-    rows = len(winds)
-
-    # The RMS of each case's wind at each image, and the RMSE of its two estimates.
     wind_curves = []
     curves = []
     for wind, estimate in zip(winds, estimates):
@@ -137,15 +124,102 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
             pure_error = pure_estimate - wind
             pure_curves.append(rms_at_images(pure_error.speed()))
     top = 1.1 * np.max(wind_curves + curves + pure_curves)
+    return wind_curves, curves, pure_curves, top
+
+
+def draw_errors(ax, hours, middle, wind_curve, curve, pure_curve, top, units):
+    """Draw the RMS of the wind and the RMSE of the estimates at every image, as lines.
+
+    `hours` are the clock times of the images and `middle` the position of the middle one,
+    which a ring marks on every line. `pure_curve` is None when the pure transport model
+    was not fit. The axis runs from zero to `top`.
+    """
+    marked = [wind_curve, curve]
+    ax.plot(
+        hours,
+        wind_curve,
+        color=RMS_LINE_COLOR,
+        linewidth=1.3,
+        marker=".",
+        label=f"RMS of the {shared.DATA_NAME} wind",
+    )
+    if pure_curve is not None:
+        ax.plot(
+            hours,
+            pure_curve,
+            color=PURE_LINE_COLOR,
+            linewidth=1.3,
+            linestyle="--",
+            marker=".",
+            label="RMSE, pure transport",
+        )
+        marked.append(pure_curve)
+    ax.plot(
+        hours,
+        curve,
+        color=ERROR_LINE_COLOR,
+        linewidth=1.3,
+        marker=".",
+        label="RMSE of the estimate",
+    )
+    for line in marked:
+        ax.plot(
+            [hours[middle]],
+            [line[middle]],
+            "o",
+            markersize=6.5,
+            markerfacecolor="none",
+            markeredgecolor=RING_COLOR,
+            markeredgewidth=0.9,
+        )
+    ax.set_ylim(0, top)
+    ax.set_ylabel(units)
+    ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
+    ax.spines[["top", "right"]].set_visible(False)
+
+
+def whole_field(gp, scalar, time):
+    """Return the estimate of the fitted model at `time` on the grid of the scalar."""
+    inside = scalar.points.T == time
+    n_y = scalar.points.grid[1]
+    n_x = scalar.points.grid[2]
+    frame = scalar.points.replace(scalar.points.TXY[inside], (1, n_y, n_x))
+    return gp.flow.velocity(frame)
+
+
+def figure_estimate(labels, scalars, winds, gps, estimates, pure_estimates):
+    """Draw Figure 2: the wind and the estimate of each case at its middle image, and more.
+
+    `labels`, `scalars`, `winds`, `gps`, `estimates` and `pure_estimates` hold the name,
+    the scalar, the data's wind, the fitted model, the estimate and the estimate of the
+    pure transport model of each case drawn. A case is one row.
+
+    The first column draws the data's wind at the middle image, under its time, and the
+    second the estimate there, in orange. Their arrows are at the same places, and a key
+    above the first panel gives their length.
+
+    The third column depends on the wind. When it is on a grid, as the HRRR wind is, the
+    estimate at its points is already the whole field, and the column draws the RMSE of
+    the estimate at every image: the RMSE of the pure transport model is a dashed line,
+    and `pure_estimates` is None when that model was not fit, a gray line is the RMS of
+    the data's wind, and a ring marks the middle image on every line. The panels share one
+    range, and the legend is below them, clear of the lines. When the wind is on scattered
+    points, as the derived motion winds are, the column draws the estimate at the middle
+    image on the grid of the scalar instead, the whole field. Return the figure.
+    """
+    rows = len(winds)
+    # The wind is on a grid or scattered, the same for every case of a data set.
+    scattered = winds[0].points.grid is None
+    height = plot.PANEL_HEIGHT * rows
+    if not scattered:
+        wind_curves, curves, pure_curves, top = error_curves(winds, estimates, pure_estimates)
+        # A little more for the legend below.
+        height = plot.PANEL_HEIGHT * (rows + 0.15)
 
     with matplotlib.rc_context(plot.STYLE):
-        fig = plt.figure(
-            # One row of panels per case, and a little more for the legend below.
-            figsize=(3 * plot.PANEL_WIDTH, plot.PANEL_HEIGHT * (rows + 0.15)),
-            layout="constrained",
-        )
-        # The first two columns hold maps, in the projection of their own case, and the
-        # third does not, so each panel is made alone.
+        fig = plt.figure(figsize=(3 * plot.PANEL_WIDTH, height), layout="constrained")
+        # The maps are in the projection of their own case, and the line panels are not,
+        # so each panel is made alone.
         grid = fig.add_gridspec(rows, 3)
         axes = np.empty((rows, 3), dtype=object)
         for row in range(rows):
@@ -181,80 +255,61 @@ def figure_estimate(labels, winds, estimates, pure_estimates):
             )
             axes[row, 1] = ax
 
-            ax = fig.add_subplot(grid[row, 2])
-            # The clock times of this case's images.
-            hours = []
-            for time in times:
-                hours.append(points.time_label(time).replace(" UTC", ""))
-            marked = [wind_curves[row], curves[row]]
-            ax.plot(
-                hours,
-                wind_curves[row],
-                color=RMS_LINE_COLOR,
-                linewidth=1.3,
-                marker=".",
-                label=f"RMS of the {shared.DATA_NAME} wind",
-            )
-            if pure_estimates is not None:
-                ax.plot(
+            if scattered:
+                ax = fig.add_subplot(grid[row, 2], projection=points.proj)
+                field = whole_field(gps[row], scalars[row], times[middle])
+                plot.draw_velocity(ax, field, times[middle], extent, shared.TRANSPORT_COLOR)
+            else:
+                ax = fig.add_subplot(grid[row, 2])
+                # The clock times of this case's images.
+                hours = []
+                for time in times:
+                    hours.append(points.time_label(time).replace(" UTC", ""))
+                pure_curve = None
+                if pure_estimates is not None:
+                    pure_curve = pure_curves[row]
+                draw_errors(
+                    ax,
                     hours,
-                    pure_curves[row],
-                    color=PURE_LINE_COLOR,
-                    linewidth=1.3,
-                    linestyle="--",
-                    marker=".",
-                    label="RMSE, pure transport",
+                    middle,
+                    wind_curves[row],
+                    curves[row],
+                    pure_curve,
+                    top,
+                    winds[row].units,
                 )
-                marked.append(pure_curves[row])
-            ax.plot(
-                hours,
-                curves[row],
-                color=ERROR_LINE_COLOR,
-                linewidth=1.3,
-                marker=".",
-                label="RMSE of the estimate",
-            )
-            # A ring around the middle image on every line.
-            for curve in marked:
-                ax.plot(
-                    [hours[middle]],
-                    [curve[middle]],
-                    "o",
-                    markersize=6.5,
-                    markerfacecolor="none",
-                    markeredgecolor=RING_COLOR,
-                    markeredgewidth=0.9,
-                )
-            ax.set_ylim(0, top)
-            ax.set_ylabel(winds[row].units)
-            ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
-            ax.spines[["top", "right"]].set_visible(False)
             axes[row, 2] = ax
         # The names of the columns of arrows, in bold above the first row. The gap, in
         # points, leaves room for the line with the time.
         names = [f"{shared.DATA_NAME} wind", "Transport estimate"]
-        for ax, name in zip(axes[0, :2], names):
+        if scattered:
+            names = [f"{shared.DATA_NAME} wind", "Estimate at its points", "Estimate everywhere"]
+        for ax, name in zip(axes[0], names):
             ax.set_title(name, fontsize=plot.STYLE["font.size"], fontweight="semibold", pad=14)
-        # Labels only on the outer edges. The times of the images stay on every line panel,
-        # as they are the case's own.
-        for ax in axes[:-1, :2].ravel():
+        # Labels only on the outer edges of the maps. The times of the images stay on every
+        # line panel, as they are the case's own.
+        maps = axes[:, :2]
+        if scattered:
+            maps = axes
+        for ax in maps[:-1].ravel():
             ax.set_xlabel("")
             ax.tick_params(labelbottom=False)
-        for ax in axes[:, 1]:
+        for ax in maps[:, 1:].ravel():
             ax.set_ylabel("")
             ax.tick_params(labelleft=False)
-        axes[-1, 2].set_xlabel("Time (UTC)")
-        # One legend for the line panels, below them. Every one has the same lines, so the
-        # last one gives the legend.
-        handles, names = axes[-1, 2].get_legend_handles_labels()
-        fig.legend(
-            handles,
-            names,
-            frameon=False,
-            loc="outside lower center",
-            ncols=len(names),
-            fontsize=plot.STYLE["xtick.labelsize"],
-        )
+        if not scattered:
+            axes[-1, 2].set_xlabel("Time (UTC)")
+            # One legend for the line panels, below them. Every one has the same lines, so
+            # the last one gives the legend.
+            handles, names = axes[-1, 2].get_legend_handles_labels()
+            fig.legend(
+                handles,
+                names,
+                frameon=False,
+                loc="outside lower center",
+                ncols=len(names),
+                fontsize=plot.STYLE["xtick.labelsize"],
+            )
         plt.close(fig)
     return fig
 
@@ -410,7 +465,7 @@ def results():
     folder = shared.GENERATED
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "fit_table.tex").write_text(fit_table(summaries))
-    fig = figure_estimate(labels, winds, estimates, pure_estimates)
+    fig = figure_estimate(labels, scalars, winds, gps, estimates, pure_estimates)
     fig.savefig(folder / "estimate.pdf")
     fig = figure_covariance(labels, scalars, gps)
     fig.savefig(folder / "covariance.pdf")
