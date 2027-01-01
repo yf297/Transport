@@ -464,10 +464,12 @@ def results():
 
     folder = shared.GENERATED
     folder.mkdir(parents=True, exist_ok=True)
+    # The figures write the time above each panel, so they name a case without it.
+    figure_labels = shared.figure_labels()
     (folder / "fit_table.tex").write_text(fit_table(summaries))
-    fig = figure_estimate(labels, scalars, winds, gps, estimates, pure_estimates)
+    fig = figure_estimate(figure_labels, scalars, winds, gps, estimates, pure_estimates)
     fig.savefig(folder / "estimate.pdf")
-    fig = figure_covariance(labels, scalars, gps)
+    fig = figure_covariance(figure_labels, scalars, gps)
     fig.savefig(folder / "covariance.pdf")
     print(f"wrote fit_table.tex, estimate.pdf and covariance.pdf in {folder}", flush=True)
 

@@ -69,6 +69,11 @@ def case_labels():
     return [case_label(case) for case in settings.CASES]
 
 
+def figure_labels():
+    """Return the date and level of every case, for figures that write the time above each panel."""
+    return [f"{case['date']}, {level_label(case)}" for case in settings.CASES]
+
+
 def load_case(case):
     """Load the scalar and the wind of one case, and print its size and how fast the wind is."""
     name = case_key(case)

@@ -172,7 +172,7 @@ def cases():
             last = len(settings.CASES) - 1
             sys.exit(f"FIGURE_CASES must hold positions 0 to {last} in CASES.")
 
-    labels = shared.case_labels()
+    labels = shared.figure_labels()
     summaries = []
     scalars = []
     # The cases are loaded from the data here whatever is saved, and saved again.
