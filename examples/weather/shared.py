@@ -124,11 +124,17 @@ def rmse(estimate, wind):
 # ----------------------------------------------------------------------------- model
 
 
-def build_model(scalar, time_lengthscale_hours):
+def case_smoothness(case):
+    """Return the smoothness of the Matérn kernel of a case: its own, or that of MODEL."""
+    return case.get("smoothness", settings.MODEL["smoothness"])
+
+
+def build_model(scalar, smoothness, time_lengthscale_hours):
     """Return the transport GP of a case as settings.py makes it, before any fit.
 
-    Its flow, warp and scale have the sizes of the settings, its mean and variance are the
-    scalar's, and its lengthscale of time starts at the hours given.
+    Its flow, warp and scale have the sizes of the settings, its kernel has `smoothness`,
+    its mean and variance are the scalar's, and its lengthscale of time starts at the
+    hours given.
     """
     scaling = transport.Scaling(scalar.points)
     flow = transport.NeuralFlow(scaling, **settings.FLOW)
@@ -138,7 +144,7 @@ def build_model(scalar, time_lengthscale_hours):
         flow=flow,
         warp=warp,
         scale=scale,
-        smoothness=settings.MODEL["smoothness"],
+        smoothness=smoothness,
         mean=scalar.mean(),
         variance=scalar.variance(),
         time_lengthscale=time_lengthscale_hours * transport.HOUR,
@@ -179,6 +185,7 @@ def transport_settings():
     chosen["WARP"] = settings.WARP
     chosen["SCALE"] = settings.SCALE
     chosen["MODEL"] = settings.MODEL
+    chosen["smoothness"] = [case_smoothness(case) for case in settings.CASES]
     chosen["FIT"] = settings.FIT
     chosen["PURE"] = settings.PURE
     return chosen

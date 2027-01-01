@@ -25,8 +25,8 @@ HRRR = {
     "cases": [
         {"place": "Carolina", "center": (-84, 35), "date": "2024-09-18", "hour": 6, "level": 500},
         {"place": "Carolina", "center": (-86, 35), "date": "2024-09-22", "hour": 6, "level": 400},
-        {"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 850},
-    ],
+        {"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 850, "smoothness" : 0.5}
+        ],
 }
 # GOES: 2 km, an image every half hour, the derived motion winds where they are. A case's
 # `level` is the ABI band: 8, 9 and 10 are the water vapor bands, from the upper to the
@@ -55,6 +55,7 @@ FIGURE_CASES = list(range(len(CASES)))
 FLOW = {"hidden": 24, "depth": 2, "n_blocks": 6}
 WARP = {"hidden": 24, "depth": 2, "n_blocks": 4}
 SCALE = {"hidden": 32, "depth": 2}
+# A case may give its own `smoothness`, in place of the one here.
 MODEL = {
     "smoothness": 1.5,
     "time_lengthscale_hours": 8,

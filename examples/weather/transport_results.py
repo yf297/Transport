@@ -436,7 +436,8 @@ def results():
         key = fitted["key"]
         scalar, wind = samples[key]
         # The case's model, as settings.py builds it, with its fitted parameters.
-        gp = shared.build_model(scalar, settings.MODEL["time_lengthscale_hours"])
+        smoothness = shared.case_smoothness(case)
+        gp = shared.build_model(scalar, smoothness, settings.MODEL["time_lengthscale_hours"])
         gp.load_state_dict(saved["models"][key])
         estimate = transport.VelocitySample(wind.points, saved["estimates"][key], wind.units)
         summary = {

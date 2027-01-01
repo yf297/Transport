@@ -24,8 +24,8 @@ import transport
 from transport import HOUR
 
 
-def fit_transport(scalar, wind, time_lengthscale_hours):
-    """Fit the transport model to one case, starting from this lengthscale of time.
+def fit_transport(scalar, wind, smoothness, time_lengthscale_hours):
+    """Fit the transport model to one case, with this smoothness and starting lengthscale of time.
 
     An infinite lengthscale of time stays infinite. That is the pure transport model, in
     which the scalar does not change along a trajectory. Return (gp, estimate, fitted): the
@@ -33,7 +33,7 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
     covariance.
     """
     torch.manual_seed(settings.SEED)
-    gp = shared.build_model(scalar, time_lengthscale_hours)
+    gp = shared.build_model(scalar, smoothness, time_lengthscale_hours)
     transport.fit_scalar(gp, scalar, reference=wind, device=settings.DEVICE, **settings.FIT)
     # The estimate at every point takes a while on the CPU, where the fit left the model.
     gp.flow.to(settings.DEVICE)
@@ -41,6 +41,7 @@ def fit_transport(scalar, wind, time_lengthscale_hours):
     gp.flow.cpu()
 
     fitted = {
+        "smoothness": smoothness,
         "time_lengthscale_hours": gp.time_lengthscale / HOUR,
         "noise_variance": gp.noise_variance,
     }
@@ -60,14 +61,15 @@ def fit():
         print(f"\n{key}: transport model", flush=True)
         # `fit_transport` sets the seed, so a fit depends on no fit before it, and the two
         # fits of a case start from the same flow.
+        smoothness = shared.case_smoothness(case)
         time_lengthscale_hours = settings.MODEL["time_lengthscale_hours"]
-        gp, estimate, fitted = fit_transport(scalar, wind, time_lengthscale_hours)
+        gp, estimate, fitted = fit_transport(scalar, wind, smoothness, time_lengthscale_hours)
         fitted["key"] = key
         models[key] = gp.state_dict()
         estimates[key] = estimate.values
         if settings.PURE:
             print("Pure transport model", flush=True)
-            pure_gp, pure_estimate, pure = fit_transport(scalar, wind, math.inf)
+            pure_gp, pure_estimate, pure = fit_transport(scalar, wind, smoothness, math.inf)
             # Its lengthscale of time is infinite, which a JSON file cannot hold.
             del pure["time_lengthscale_hours"]
             fitted["pure"] = pure
