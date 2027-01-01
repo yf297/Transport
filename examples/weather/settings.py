@@ -17,13 +17,14 @@ DATA = os.environ.get("DATA", "hrrr")
 # start of the run to the first image, and lead + hours is at most 18. `variable` is
 # "water_vapor" or "dewpoint". A case's `level` is in mb.
 HRRR = {
-    "width": 1200,
-    "height": 1200,
+    "width": 900,
+    "height": 900,
     "hours": 4,
     "lead": 3,
     "variable": "dewpoint",
     "cases": [
-       # {"place": "Carolina", "center": (-84, 35), "date": "2024-09-18", "hour": 6, "level": 500},
+        {"place": "Carolina", "center": (-84, 35), "date": "2024-09-18", "hour": 6, "level": 500},
+        {"place": "Carolina", "center": (-86, 35), "date": "2024-09-22", "hour": 6, "level": 400},
         {"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 850},
     ],
 }
@@ -31,13 +32,13 @@ HRRR = {
 # `level` is the ABI band: 8, 9 and 10 are the water vapor bands, from the upper to the
 # lower troposphere.
 GOES = {
-    "width": 999,
-    "height": 999,
+    "width": 900,
+    "height": 900,
     "hours": 4,
     "cases": [
-        {"place": "Carolina", "center": (-85, 33), "date": "2024-09-18", "hour": 0, "level": 8},
-        {"place": "Carolina", "center": (-87, 37), "date": "2024-09-29", "hour": 0, "level": 8},
-
+        {"place": "Carolina", "center": (-84, 35), "date": "2024-09-18", "hour": 6, "level": 8},
+        {"place": "Carolina", "center": (-86, 35), "date": "2024-09-22", "hour": 6, "level": 8},
+        {"place": "Carolina", "center": (-86, 35), "date": "2024-09-29", "hour": 6, "level": 8},
     ],
 }
 DATA_SETTINGS = {"hrrr": HRRR, "goes": GOES}[DATA]
@@ -51,12 +52,12 @@ FIGURE_CASES = list(range(len(CASES)))
 # ----------------------------------------------------------------------------- transport fit
 # After a change here, run `fit_transport.py`.
 
-FLOW = {"hidden": 16, "depth": 2, "n_blocks": 6}
-WARP = {"hidden": 8, "depth": 1, "n_blocks": 4}
-SCALE = {"hidden": 32, "depth": 1}
+FLOW = {"hidden": 24, "depth": 2, "n_blocks": 6}
+WARP = {"hidden": 24, "depth": 2, "n_blocks": 4}
+SCALE = {"hidden": 32, "depth": 2}
 MODEL = {
-    "smoothness": 0.5,
-    "time_lengthscale_hours": 12,
+    "smoothness": 1.5,
+    "time_lengthscale_hours": 8,
     # Starting noise variance, as a fraction of the variance.
     "noise_fraction": 0.05,
 }
@@ -65,21 +66,21 @@ PURE = False
 FIT = {
     # Points drawn at every step, shared equally among the images, at positions drawn
     # afresh in each. None fits all the points at every step.
-    "batch_size": 8000,
-    "steps": 400,
-    "lr_flow": 0.005,
+    "batch_size": 6000,
+    "steps": 600,
+    "lr_flow": 0.006,
     "lr_warp": 0.004,
     "lr_scale": 0.04,
     "lr_noise": 0.04,
     "lr_time": 0.04,
-    "log_every": 50,
+    "log_every": 200,
 }
 
 # ----------------------------------------------------------------------------- optical flow
 # After a change here, run `fit_optical_flow.py`.
 
 # TV-L1 is fit with every attachment.
-OPTICAL_FLOW = {"attachments": [10, 20, 30, 40, 50]}
+OPTICAL_FLOW = {"attachments": [15, 25, 35, 45, 55]}
 
 # ----------------------------------------------------------------------------- every fit
 # After a change to SEED, run every fit script.

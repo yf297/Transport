@@ -11,7 +11,7 @@ from ..samples import VelocitySample
 
 # The log of a coupling's scale stays within this, so no coupling stretches or squeezes
 # a coordinate by more than its exponential.
-_MAX_LOG_SCALE = 0.5
+_MAX_LOG_SCALE = 0.8
 # The twists of a flow or a warp start centered on a ring of this radius around the
 # origin, in model units, at equal angles, and with this width.
 _TWIST_RADIUS = 0.5
