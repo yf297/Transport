@@ -9,6 +9,8 @@ from ..units import HOUR
 # The fraction of the steps over which the rates of the warp, the scale, the noise and the
 # lengthscale of time ramp up, before their cosine annealing.
 _RAMP = 0.1
+# The number of batches drawn before the fit and kept, on which the likelihood is followed.
+_FIXED_BATCHES = 3
 
 
 def fit_scalar(
@@ -37,10 +39,12 @@ def fit_scalar(
     lengthscale of time. The first decays linearly to zero over the steps. The other four
     ramp up linearly over `_RAMP` of the steps, then follow cosine annealing to zero.
 
-    Every `log_every` steps the fit is reported, with the time since it started, the
-    spread of the standard deviation over the points, and the RMSE against the velocity
-    `reference` if there is one. A reference at the points of the scalar is scored on the
-    points the step used, and one at other points on all of them.
+    Every `log_every` steps the fit is reported, with the time since it started, the log
+    likelihood per point averaged over `_FIXED_BATCHES` batches drawn before the fit and
+    kept, so that it is followed on the same points throughout, the spread of the standard
+    deviation over the points, and the RMSE against the velocity `reference` if there is
+    one. A reference at the points of the scalar is scored on the points the step used,
+    and one at other points on all of them.
     """
     gp.to(device)
     gp.train()
@@ -50,8 +54,14 @@ def fit_scalar(
     n_times = len(scalar.points.T.unique())
     n_positions = len(Z) // n_times
     first_rows = torch.arange(n_times) * n_positions
+    # The batches the likelihood is followed on: every point when every step uses every
+    # point, and otherwise batches drawn like a step's and kept.
+    fixed = [torch.arange(len(Z), device=device)]
     if batch_size is not None:
         per_time = round(batch_size / n_times)
+        fixed = []
+        for _ in range(_FIXED_BATCHES):
+            fixed.append(_draw_batch(n_times, n_positions, first_rows, per_time).to(device))
 
     noise_parameters = list(gp.likelihood.parameters())
     time_parameters = [gp.log_time_lengthscale]
@@ -89,12 +99,7 @@ def fit_scalar(
         if batch_size is None:
             loss = gp.loss(TXY, Z)
         else:
-            # Drawn on the CPU, so a seed gives the same batches on any device.
-            parts = []
-            for frame in range(n_times):
-                positions = torch.randperm(n_positions)[:per_time]
-                parts.append(first_rows[frame] + positions)
-            rows = torch.cat(parts, dim=0)
+            rows = _draw_batch(n_times, n_positions, first_rows, per_time)
             batch = rows.to(device)
             loss = gp.loss(TXY[batch], Z[batch])
         loss.backward()
@@ -106,6 +111,7 @@ def fit_scalar(
         if log_every and (step % log_every == 0 or step == steps):
             elapsed = time.perf_counter() - started
             print(f"Step {step}, {elapsed:.0f} s")
+            _report_likelihood(gp, TXY, Z, fixed)
             _report_gp(gp, scalar, TXY)
             if reference is not None:
                 reference_rows = None
@@ -116,6 +122,27 @@ def fit_scalar(
 
     # The model returns to the CPU, where the results are used.
     gp.cpu()
+
+
+def _draw_batch(n_times, n_positions, first_rows, per_time):
+    """Return the rows of a batch: `per_time` positions drawn at random at every time.
+
+    The rows are drawn on the CPU, so a seed gives the same batches on any device.
+    """
+    parts = []
+    for frame in range(n_times):
+        positions = torch.randperm(n_positions)[:per_time]
+        parts.append(first_rows[frame] + positions)
+    return torch.cat(parts, dim=0)
+
+
+def _report_likelihood(gp, TXY, Z, batches):
+    """Print the log likelihood per point, averaged over the `batches` of rows of the points."""
+    total = 0.0
+    with torch.no_grad():
+        for batch in batches:
+            total = total - gp.loss(TXY[batch], Z[batch]).item()
+    print(f"  Log likelihood per point on the fixed batches: {total / len(batches):.5g}")
 
 
 def _report_gp(gp, scalar, TXY):
