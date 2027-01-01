@@ -27,9 +27,6 @@ PURE_LINE_COLOR = "#a78bfa"
 RMS_LINE_COLOR = "#8a8a8a"
 # A dark ring marks, on those lines, the image at which the estimate is drawn.
 RING_COLOR = "#2b2b2b"
-# The deformation grid of the warp has this many lines each way, of this many points.
-GRID_LINES = 15
-GRID_POINTS = 100
 
 # ----------------------------------------------------------------------------- table
 
@@ -274,21 +271,17 @@ def standard_deviation(gp, scalar):
     return transport.ScalarSample(first.points, sd, scalar.units)
 
 
-def warp_grid(gp, scalar):
-    """Return the lines of a grid after the warp less its affine part, and the lengthscales.
+def warp_coordinates(gp, scalar):
+    """Return the warp, less its affine part, at the grid of the first image, `(n_y, n_x, 2)`.
 
     The warp is fit by an affine map of the positions of the first image, by least
-    squares. The map's singular values are its stretch along two directions, and the
-    kernel's lengthscale of 1 in warped labels is then a lengthscale of the scalar along
-    each: the first value returned, `(2,)` in the units of the points.
-
-    The second is the grid: `GRID_LINES` lines along x and along y, each of `GRID_POINTS`
-    points, on the region of the scalar. Each is warped as the labels are, the affine map
-    is taken out, and the scaling brings it back to the units of the points, so the lines
-    `(2 * GRID_LINES, GRID_POINTS, 2)` draw the deformation beyond the uniform stretch.
+    squares, and that map is taken out of it. What remains is the deformation beyond a
+    uniform stretch, rotation and shear, and the scaling brings it back to the units of the
+    points, so that the identity warp gives the positions themselves.
     """
     scaling = gp.flow.scaling
-    XY = scaling(scalar.frames(0).points.TXY)[:, 1:]
+    first = scalar.frames(0).points
+    XY = scaling(first.TXY)[:, 1:]
     with torch.no_grad():
         warped = gp.warp(XY)
     # The affine map `warped = XY @ matrix + offset` nearest the warp, by least squares.
@@ -296,26 +289,9 @@ def warp_grid(gp, scalar):
     fit = torch.linalg.lstsq(torch.cat((XY, ones), dim=-1), warped).solution
     matrix = fit[:2]
     offset = fit[2]
-    stretch = torch.linalg.svdvals(matrix)
-    lengthscales = scaling.length_scale / stretch
-
-    lower = XY.amin(dim=0)
-    upper = XY.amax(dim=0)
-    x = torch.linspace(lower[0], upper[0], GRID_LINES)
-    y = torch.linspace(lower[1], upper[1], GRID_LINES)
-    along_x = torch.linspace(lower[0], upper[0], GRID_POINTS)
-    along_y = torch.linspace(lower[1], upper[1], GRID_POINTS)
-    lines = []
-    for value in y:
-        lines.append(torch.stack((along_x, value.expand(GRID_POINTS)), dim=-1))
-    for value in x:
-        lines.append(torch.stack((value.expand(GRID_POINTS), along_y), dim=-1))
-    grid = torch.stack(lines, dim=0)
-    with torch.no_grad():
-        warped = gp.warp(grid.flatten(0, 1))
     deformed = torch.linalg.solve(matrix.T, (warped - offset).T).T
-    deformed = deformed.unflatten(0, grid.shape[:2])
-    return lengthscales, scaling.center + scaling.length_scale * deformed
+    coordinates = scaling.center + scaling.length_scale * deformed
+    return coordinates.unflatten(0, first.grid[1:])
 
 
 def figure_covariance(labels, scalars, gps):
@@ -326,9 +302,9 @@ def figure_covariance(labels, scalars, gps):
 
     The first row draws the standard deviation of the scalar at the first image, as an
     image on the map with its own color scale below it, under the time. The second row
-    draws the warp as a deformation grid: a regular grid over the region, drawn where the
-    warp takes it once its uniform stretch is taken out, under the two lengthscales that
-    stretch gives. Return the figure.
+    draws the warp as a curvilinear grid over the whole region: the lines where each
+    coordinate of the warp, less its affine part, is at one of evenly spaced levels, so a
+    square grid twisted within the plane. Return the figure.
     """
     columns = len(scalars)
     with matplotlib.rc_context(plot.STYLE):
@@ -371,15 +347,9 @@ def figure_covariance(labels, scalars, gps):
                 pad=14,
             )
 
-            # The label is kept short: the layout keeps it within the column, and a long
-            # one would narrow the maps of both rows to make room.
-            lengthscales, lines = warp_grid(gp, scalar)
-            label = f"Warp, {lengthscales[0]:.3g} and {lengthscales[1]:.3g}"
-            if scalar.points.length_units == "m":
-                short = lengthscales[0] / transport.KM
-                long = lengthscales[1] / transport.KM
-                label = f"Warp, {short:.0f} and {long:.0f} km"
-            plot.draw_grid(axes[1, col], scalar.points, label, extent, lines)
+            # Under no label: the caption says what the grid is.
+            coordinates = warp_coordinates(gp, scalar)
+            plot.draw_grid(axes[1, col], scalar.points, "", extent, coordinates)
         # Labels only on the outer edges.
         for ax in axes[0]:
             ax.set_xlabel("")
