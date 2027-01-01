@@ -229,7 +229,7 @@ def _report_gp(gp, scalar):
 
 
 def _report_error(flow, reference, rows):
-    """Print the RMS of the reference and the vector RMSE, overall and at each time.
+    """Print the vector RMSE of the flow against the reference velocity.
 
     `rows` holds the points of the step's batch, or None when the step used every point.
     """
@@ -237,18 +237,8 @@ def _report_error(flow, reference, rows):
         points = reference.points.replace(reference.points.TXY[rows], None)
         reference = reference.replace(points, reference.values[rows])
     estimate = flow.velocity(reference.points)
-    speed = reference.speed()
     error = (reference - estimate).speed()
     print(f"  Vector RMSE: {_quantity(error.rms(), reference.units)}")
-    times = reference.points.T.unique().tolist()
-    # The time column is as wide as its labels, so that the columns line up.
-    width = len(reference.points.time_label(times[-1]))
-    print(f"  {'time':<{width}} |   RMS |  RMSE")
-    for frame, time in enumerate(times):
-        label = reference.points.time_label(time)
-        speed_rms = speed.frames(frame).rms()
-        error_rms = error.frames(frame).rms()
-        print(f"  {label:<{width}} | {speed_rms:5.2f} | {error_rms:5.2f}")
 
 
 def _quantity(value, units):
