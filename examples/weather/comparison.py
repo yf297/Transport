@@ -16,7 +16,6 @@ the data's folder of paper/generated. This needs no GPU.
 
 import matplotlib
 import matplotlib.pyplot as plt
-import numpy as np
 from matplotlib.lines import Line2D
 
 import settings
@@ -129,18 +128,15 @@ def figure_comparison(labels, summaries, units):
     """Draw the figure of the comparison: the RMSE of every method, one block per case.
 
     `labels` and `summaries` hold the name and the comparison of each case, and `units`
-    those of the wind. The blocks are sorted by the RMS of the data's wind on the common
-    set, the largest at the top. That RMS is written beside the block. A block has one
-    lane for each method: the transport model, then TV-L1. A lane has one dot at the RMSE
-    of each setting of its method, and the smallest RMSE of the lane is written left of its
-    dot. The dots of TV-L1 darken as the attachment grows. The blocks share one axis, which
-    starts at zero. Return the figure.
+    those of the wind. The blocks are in the order of the cases, as in the other figures,
+    and the RMS of the data's wind on the common set is written beside each. A block has
+    one lane for each method: the transport model, then TV-L1. A lane has one dot at the
+    RMSE of each setting of its method, and the smallest RMSE of the lane is written left
+    of its dot. The dots of TV-L1 darken as the attachment grows. The blocks share one
+    axis, which starts at zero. Return the figure.
     """
     n_cases = len(summaries)
     n_lanes = len(summaries[0]["methods"])
-    rms = [summary["rms"] for summary in summaries]
-    # The cases from the largest RMS of the wind to the smallest.
-    order = np.argsort(rms)[::-1]
     height = n_cases * (n_lanes * LANE_HEIGHT + GAP_HEIGHT) + LEGEND_HEIGHT
     with matplotlib.rc_context(plot.STYLE):
         fig, axes = plt.subplots(
@@ -153,8 +149,7 @@ def figure_comparison(labels, summaries, units):
         )
         for row in range(n_cases):
             ax = axes[row, 0]
-            case = order[row]
-            summary = summaries[case]
+            summary = summaries[row]
             methods = summary["methods"]
             names = []
             for lane in range(len(methods)):
@@ -183,7 +178,7 @@ def figure_comparison(labels, summaries, units):
                 ax.tick_params(axis="x", length=0)
             # The case's name, in bold on two lines.
             ax.set_ylabel(
-                labels[case].replace(", ", "\n"),
+                labels[row].replace(", ", "\n"),
                 rotation=0,
                 ha="right",
                 va="center",
