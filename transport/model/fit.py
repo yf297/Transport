@@ -7,10 +7,12 @@ import torch
 from ..units import HOUR
 
 # The rates fall by this factor when the likelihood has not improved for this many steps,
-# and the first steps end when their rates are below this fraction of their start.
+# and a stage ends when its rates are below this fraction of their start.
 _PLATEAU_FACTOR = 0.5
 _PLATEAU_PATIENCE = 10
 _PLATEAU_FLOOR = 0.01
+# The likelihood per point has improved when it is above its best by this much.
+_PLATEAU_THRESHOLD = 1e-3
 # After the first steps, the warp and the scale train at this fraction of their rates.
 _LATER_FRACTION = 0.5
 # The number of batches drawn before the fit and kept, on which the likelihood is followed.
@@ -51,14 +53,16 @@ def fit_scalar(
     the lengthscale of time. After first steps, the warp and the scale continue at
     `_LATER_FRACTION` of their rates, with the moments of Adam they had. All five fall by
     `_PLATEAU_FACTOR` whenever the likelihood on the fixed batches has not improved for
-    `_PLATEAU_PATIENCE` steps.
+    `_PLATEAU_PATIENCE` steps, and the steps end before `steps` once they are below
+    `_PLATEAU_FLOOR` of their start. The likelihood has improved when it is above its best
+    by `_PLATEAU_THRESHOLD`.
 
     Every `log_every` steps the fit is reported, with the time since it started, the log
     likelihood per point averaged over `_FIXED_BATCHES` batches drawn before the fit and
-    kept, so that it is followed on the same points throughout, the spread of the standard
-    deviation over the points, and the RMSE against the velocity `reference` if there is
-    one. A reference at the points of the scalar is scored on the points the step used,
-    and one at other points on all of them.
+    kept, so that it is followed on the same points throughout, the lengthscale of time,
+    the noise fraction, and the RMSE against the velocity `reference` if there is one. A
+    reference at the points of the scalar is scored on the points the step used, and one
+    at other points on all of them.
     """
     gp.to(device)
     gp.train()
@@ -95,6 +99,8 @@ def fit_scalar(
             first,
             factor=_PLATEAU_FACTOR,
             patience=_PLATEAU_PATIENCE,
+            threshold=_PLATEAU_THRESHOLD,
+            threshold_mode="abs",
         )
         header = f"Fitting the warp and the scale on the first image, {first_steps} steps at most"
         print(header, flush=True)
@@ -118,7 +124,7 @@ def fit_scalar(
                 print(f"First step {step}, {elapsed:.0f} s")
                 print(f"  Log likelihood per point on the fixed batches: {likelihood:.5g}")
                 print(f"  Rates at {fraction:.3g} of their start")
-                _report_gp(gp, scalar, TXY)
+                _report_gp(gp, scalar)
                 print(flush=True)
             if ended:
                 break
@@ -147,9 +153,11 @@ def fit_scalar(
         optimizer,
         factor=_PLATEAU_FACTOR,
         patience=_PLATEAU_PATIENCE,
+        threshold=_PLATEAU_THRESHOLD,
+        threshold_mode="abs",
     )
 
-    print(f"Fitting {len(Z):,} points on {device}, {steps} steps", flush=True)
+    print(f"Fitting {len(Z):,} points on {device}, {steps} steps at most", flush=True)
     started = time.perf_counter()
     for step in range(1, steps + 1):
         optimizer.zero_grad()
@@ -165,19 +173,22 @@ def fit_scalar(
         likelihood = _likelihood(gp, TXY, Z, fixed)
         plateau.step(-likelihood)
         fraction = optimizer.param_groups[0]["lr"] / lr_flow
+        ended = fraction < _PLATEAU_FLOOR
 
-        if log_every and (step % log_every == 0 or step == steps):
+        if log_every and (step % log_every == 0 or step == steps or ended):
             elapsed = time.perf_counter() - started
             print(f"Step {step}, {elapsed:.0f} s")
             print(f"  Log likelihood per point on the fixed batches: {likelihood:.5g}")
             print(f"  Rates at {fraction:.3g} of their start")
-            _report_gp(gp, scalar, TXY)
+            _report_gp(gp, scalar)
             if reference is not None:
                 reference_rows = None
                 if len(reference.values) == len(Z):
                     reference_rows = rows
                 _report_error(gp.flow, reference, reference_rows)
             print(flush=True)
+        if ended:
+            break
 
     # The model returns to the CPU, where the results are used.
     gp.cpu()
@@ -204,25 +215,17 @@ def _likelihood(gp, TXY, Z, batches):
     return total / len(batches)
 
 
-def _report_gp(gp, scalar, TXY):
-    """Print the lengthscale of time, the noise fraction, and the spread of the standard deviation.
+def _report_gp(gp, scalar):
+    """Print the lengthscale of time and the noise fraction.
 
     The noise fraction is the variance of the noise over that of the signal, the same at
-    every point. The standard deviation is at the points `TXY (N, 3)` of the scalar, in
-    model units, and its 5th, 50th and 95th percentiles show how much it varies.
+    every point.
     """
     time = _quantity(gp.time_lengthscale, scalar.points.time_units)
     if scalar.points.time_units == "s":
         time = _quantity(gp.time_lengthscale / HOUR, "hours")
     print(f"  Lengthscale in time: {time}")
     print(f"  Noise fraction: {gp.likelihood.noise.item():.4g}")
-    sd = gp.standard_deviation(TXY)
-    levels = torch.tensor([0.05, 0.5, 0.95], device=sd.device)
-    low, middle, high = torch.quantile(sd, levels).tolist()
-    spread = f"{low:.4g}, {middle:.4g}, {high:.4g}"
-    if scalar.units is not None:
-        spread = f"{spread} {scalar.units}"
-    print(f"  Standard deviation at the 5th, 50th and 95th percentiles: {spread}")
 
 
 def _report_error(flow, reference, rows):
