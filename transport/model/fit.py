@@ -8,9 +8,11 @@ from ..units import HOUR
 
 # The rates fall by this factor when the likelihood has not improved for this many steps,
 # and a stage ends when its rates are below this fraction of their start.
-_PLATEAU_FACTOR = 0.5
+_PLATEAU_FACTOR = 0.75
 _PLATEAU_PATIENCE = 10
 _PLATEAU_FLOOR = 0.01
+# After a fall, this many steps pass before the likelihood is watched again.
+_PLATEAU_COOLDOWN = 10
 # The likelihood per point has improved when it is above its best by this much.
 _PLATEAU_THRESHOLD = 1e-3
 # After the first steps, the warp and the scale train at this fraction of their rates.
@@ -27,11 +29,11 @@ def fit_scalar(
     first_steps=0,
     steps=100,
     lr_flow=0.003,
-    lr_warp=0.001,
+    lr_warp=0.003,
     lr_scale=0.02,
     lr_noise=0.02,
     lr_time=0.01,
-    log_every=5,
+    log_every=50,
     device="cpu",
 ):
     """Fit the flow, the warp, the scale and the noise of `gp` to a scalar by maximum likelihood.
@@ -55,7 +57,8 @@ def fit_scalar(
     `_PLATEAU_FACTOR` whenever the likelihood on the fixed batches has not improved for
     `_PLATEAU_PATIENCE` steps, and the steps end before `steps` once they are below
     `_PLATEAU_FLOOR` of their start. The likelihood has improved when it is above its best
-    by `_PLATEAU_THRESHOLD`.
+    by `_PLATEAU_THRESHOLD`, and after a fall the rates hold for `_PLATEAU_COOLDOWN` steps
+    before the likelihood is watched again.
 
     Every `log_every` steps the fit is reported, with the time since it started, the log
     likelihood per point averaged over `_FIXED_BATCHES` batches drawn before the fit and
@@ -101,6 +104,7 @@ def fit_scalar(
             patience=_PLATEAU_PATIENCE,
             threshold=_PLATEAU_THRESHOLD,
             threshold_mode="abs",
+            cooldown=_PLATEAU_COOLDOWN,
         )
         header = f"Fitting the warp and the scale on the first image, {first_steps} steps at most"
         print(header, flush=True)
@@ -155,6 +159,7 @@ def fit_scalar(
         patience=_PLATEAU_PATIENCE,
         threshold=_PLATEAU_THRESHOLD,
         threshold_mode="abs",
+        cooldown=_PLATEAU_COOLDOWN,
     )
 
     print(f"Fitting {len(Z):,} points on {device}, {steps} steps at most", flush=True)
