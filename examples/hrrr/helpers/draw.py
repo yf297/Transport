@@ -454,64 +454,96 @@ def warp_coordinates(gp, scalar):
     return coordinates.unflatten(0, first.grid[1:])
 
 
+def flow_coordinates(gp, scalar):
+    """Return the labels the flow gives the grid of the last image, `(n_y, n_x, 2)`.
+
+    The last image is at time 1 in model units. The label of a point there is the position
+    its particle had at the first image, so the level sets of the labels are the lines of
+    the first image's grid, carried by the flow to the last image. The scaling brings the
+    labels back to the units of the points, so that a flow that moves nothing gives the
+    positions themselves.
+    """
+    scaling = gp.flow.scaling
+    last = scalar.frames(-1).points
+    with torch.no_grad():
+        labels = gp.flow(scaling(last.TXY))
+    coordinates = scaling.center + scaling.length_scale * labels
+    return coordinates.unflatten(0, last.grid[1:])
+
+
 def figure_covariance(labels, scalars, gps):
-    """Draw Figure 3: the fitted standard deviation and warp of each case.
+    """Draw Figure 3: the fitted standard deviation, warp and flow of each case.
 
     `labels`, `scalars` and `gps` hold the name, the scalar and the fitted model of each
-    case drawn. A case is one column.
+    case drawn. A case is one row.
 
-    The first row draws the standard deviation of the scalar at the first image, as an
-    image on the map with its own color scale below it, under the time. The second row
-    draws the warp as a curvilinear grid over the whole region: the lines where each
-    coordinate of the warp, less its affine part, is at one of evenly spaced levels, so a
-    square grid twisted within the plane. Return the figure.
+    The first column draws the standard deviation of the scalar at the first image, as an
+    image on the map with its own color scale below it. The second draws the warp as a
+    curvilinear grid over the whole region: the lines where each coordinate of the warp,
+    less its affine part, is at one of evenly spaced levels, so a square grid twisted
+    within the plane. The third draws the flow at the last image in the same way, with
+    nothing taken out of it: the grid of the first image, where the flow has carried it.
+    Each panel is under the time of its image. Return the figure.
     """
-    columns = len(scalars)
+    rows = len(scalars)
     with matplotlib.rc_context(plot.STYLE):
         fig = plt.figure(
-            # Two rows of panels, and a little more for the color scales below the first.
-            figsize=(plot.PANEL_WIDTH * columns, 2.3 * plot.PANEL_HEIGHT),
+            # A little more than the rows, for the color scales below the first column.
+            figsize=(3 * plot.PANEL_WIDTH, 1.3 * plot.PANEL_HEIGHT * rows),
             layout="constrained",
         )
-        grid = fig.add_gridspec(2, columns)
-        axes = np.empty((2, columns), dtype=object)
-        for col in range(columns):
-            proj = scalars[col].points.proj
-            axes[0, col] = fig.add_subplot(grid[0, col], projection=proj)
-            axes[1, col] = fig.add_subplot(grid[1, col], projection=proj)
-        for col in range(columns):
-            scalar = scalars[col]
-            gp = gps[col]
+        # Each row is drawn in the projection of its own case.
+        grid = fig.add_gridspec(rows, 3)
+        axes = np.empty((rows, 3), dtype=object)
+        for row in range(rows):
+            for column in range(3):
+                proj = scalars[row].points.proj
+                axes[row, column] = fig.add_subplot(grid[row, column], projection=proj)
+        for row in range(rows):
+            scalar = scalars[row]
+            gp = gps[row]
             extent = plot.map_extent(scalar)
             times = scalar.points.T.unique().tolist()
+            first_time = scalar.points.time_label(times[0])
+            last_time = scalar.points.time_label(times[-1])
 
             sd = standard_deviation(gp, scalar)
             scale = plot.color_scale(sd)
-            plot.draw_scalar(axes[0, col], sd, times[0], extent, scale)
-            # Below the map: beside it, with its label, it would take a third of the
-            # column from the maps of both rows.
+            plot.draw_scalar(axes[row, 0], sd, times[0], extent, scale)
+            # Below the map: beside it, it would stand between this map and the warp.
             colorbar = fig.colorbar(
                 scale,
-                ax=axes[0, col],
+                ax=axes[row, 0],
                 location="bottom",
                 shrink=0.8,
                 extend="both",
             )
             colorbar.set_label(f"Standard deviation ({scalar.units})")
-            # The case's name, in bold on two lines. The gap, in points, leaves room for
-            # the line with the time.
-            axes[0, col].set_title(
-                labels[col].replace(", ", "\n"),
-                fontsize=plot.STYLE["font.size"],
+            # The case's name, in bold on two lines, left of the row's y labels.
+            axes[row, 0].text(
+                -0.5,
+                0.5,
+                labels[row].replace(", ", "\n"),
+                transform=axes[row, 0].transAxes,
+                rotation=90,
+                ha="center",
+                va="center",
                 fontweight="semibold",
-                pad=14,
             )
 
-            # Under no label: the caption says what the grid is.
+            # The warp is of the labels, which are the positions at the first image.
             coordinates = warp_coordinates(gp, scalar)
-            plot.draw_grid(axes[1, col], scalar.points, "", extent, coordinates)
+            plot.draw_grid(axes[row, 1], scalar.points, first_time, extent, coordinates)
+
+            coordinates = flow_coordinates(gp, scalar)
+            plot.draw_grid(axes[row, 2], scalar.points, last_time, extent, coordinates)
+        # The names of the columns, in bold above the first row. The gap, in points, leaves
+        # room for the line with the time.
+        names = ["Standard deviation", "Warp", "Flow"]
+        for ax, name in zip(axes[0], names):
+            ax.set_title(name, fontsize=plot.STYLE["font.size"], fontweight="semibold", pad=14)
         # Labels only on the outer edges.
-        for ax in axes[0]:
+        for ax in axes[:-1].ravel():
             ax.set_xlabel("")
             ax.tick_params(labelbottom=False)
         for ax in axes[:, 1:].ravel():
