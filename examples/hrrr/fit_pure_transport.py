@@ -6,7 +6,8 @@ The pure transport model has an infinite lengthscale of time, so its scalar does
 along a trajectory. The cases, their data and every setting are those saved with the
 transport fit, and not those of cases.py and fit_transport.py now, so the two fits differ
 in the lengthscale of time alone. The table of the fits is written again with a second row
-for each case, with the noise variance and the RMSE of the pure fit. Nothing is saved.
+for each case, with the lengthscale of space, the noise variance and the RMSE of the pure
+fit. Nothing is saved.
 """
 
 import math
@@ -27,7 +28,14 @@ def fit():
         smoothness = shared.case_smoothness(case, chosen)
         gp, estimate, fitted = shared.fit_model(scalar, wind, smoothness, math.inf, chosen)
         rmse = shared.rmse(estimate, wind)
-        found.append({"key": key, "noise_variance": fitted["noise_variance"], "rmse": rmse})
+        found.append(
+            {
+                "key": key,
+                "space_lengthscale_km": fitted["space_lengthscale_km"],
+                "noise_variance": fitted["noise_variance"],
+                "rmse": rmse,
+            }
+        )
 
     # One entry per case, in the order of the cases of the transport fit.
     pure = {"cases": found}

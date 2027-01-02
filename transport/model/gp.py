@@ -17,8 +17,6 @@ class TransportGP(gpytorch.Module):
     noise both vary with s(a), which is constant along a trajectory, and the noise is the
     same fraction of the signal everywhere.
 
-    The lengthscale of the kernel is 1 in model units, and is not trained.
-
     The arguments are in the units of the data. `smoothness` (0.5, 1.5 or 2.5) and `mean`
     stay fixed. `variance` sets the model units of the scalar, in which the scale starts
     at 1. The others are starting values that the fit trains, and the properties return
@@ -34,6 +32,7 @@ class TransportGP(gpytorch.Module):
         mean,
         variance,
         time_lengthscale,
+        space_lengthscale,
         noise_variance,
     ):
         super().__init__()
@@ -47,10 +46,13 @@ class TransportGP(gpytorch.Module):
 
         start = time_lengthscale / flow.scaling.time_scale.item()
         self.log_time_lengthscale = nn.Parameter(torch.tensor(math.log(start)))
+        start = space_lengthscale / flow.scaling.length_scale.item()
+        self.log_space_lengthscale = nn.Parameter(torch.tensor(math.log(start)))
 
         self.covar_module = gpytorch.kernels.MaternKernel(nu=smoothness)
         self.covar_module.lengthscale = 1.0
-        # The warp sets the scale of the labels, so the lengthscale stays fixed.
+        # The lengthscales of time and of space divide the inputs of the kernel, so its own
+        # stays fixed at 1.
         self.covar_module.raw_lengthscale.requires_grad_(False)
         self.likelihood.noise = noise_variance / variance
         self.mean_module = gpytorch.means.ZeroMean()
@@ -59,6 +61,11 @@ class TransportGP(gpytorch.Module):
     def time_lengthscale(self):
         """The lengthscale of time, in the time units of the points."""
         return self.log_time_lengthscale.exp().item() * self.flow.scaling.time_scale.item()
+
+    @property
+    def space_lengthscale(self):
+        """The lengthscale of space, in the length units of the points."""
+        return self.log_space_lengthscale.exp().item() * self.flow.scaling.length_scale.item()
 
     @property
     def noise_variance(self):
@@ -90,7 +97,8 @@ class TransportGP(gpytorch.Module):
         label = self.flow(TXY)
         warped = self.warp(label)
         time = TXY[:, :1] * torch.exp(-self.log_time_lengthscale)
-        lagrangian = torch.cat((time, warped), dim=-1)
+        space = warped * torch.exp(-self.log_space_lengthscale)
+        lagrangian = torch.cat((time, space), dim=-1)
         mean = self.mean_module(lagrangian)
         # GPyTorch only computes this covariance once the noise is added to it.
         covariance = self.covar_module(lagrangian)

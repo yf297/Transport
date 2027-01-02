@@ -25,6 +25,8 @@ ERROR_LINE_COLOR = "#3d1785"
 RMS_LINE_COLOR = "#8a8a8a"
 # A dark ring marks, on those lines, the image at which the estimate is drawn.
 RING_COLOR = "#2b2b2b"
+# The number of lines of a deformation grid across the region, each way.
+GRID_LINES = 15
 # TV-L1 is blue, from a pale blue for the smallest attachment to navy for the largest.
 OPTICAL_FLOW_COLORS = ["#a8d8f8", "#1f77d0", "#061a40"]
 # The background of the block of a case.
@@ -214,18 +216,19 @@ def bold(text):
 def fit_table(summaries):
     """Return the table of fitted parameters, RMS wind and RMSE.
 
-    With the pure transport model, a case has a second row, its fit with the lengthscale
-    of time fixed at infinity. The lower RMSE of the two is then in bold, and a line
-    divides the cases.
+    The lengthscale of time is in hours and that of space in km. With the pure transport
+    model, a case has a second row, its fit with the lengthscale of time fixed at infinity.
+    The lower RMSE of the two is then in bold, and a line divides the cases.
     """
     head = [
         "Case",
         "$\\hat l_0$",
+        "$\\hat l$",
         "$\\hat\\tau^2$",
         "RMS",
         "RMSE",
     ]
-    align = "lcccc"
+    align = "lccccc"
 
     rows = []
     for i, s in enumerate(summaries):
@@ -243,6 +246,7 @@ def fit_table(summaries):
         cells = [
             s["label"],
             f"{s['time_lengthscale_hours']:.1f}",
+            f"{s['space_lengthscale_km']:.0f}",
             power_of_ten(s["noise_variance"]),
             f"{s['rms']:.2f}",
             rmse,
@@ -253,6 +257,7 @@ def fit_table(summaries):
         cells = [
             "",
             "$\\infty$",
+            f"{pure['space_lengthscale_km']:.0f}",
             power_of_ten(pure["noise_variance"]),
             "",
             pure_rmse,
@@ -432,25 +437,18 @@ def standard_deviation(gp, scalar):
 
 
 def warp_coordinates(gp, scalar):
-    """Return the warp, less its affine part, at the grid of the first image, `(n_y, n_x, 2)`.
+    """Return the warp at the grid of the first image, `(n_y, n_x, 2)`.
 
-    The warp is fit by an affine map of the positions of the first image, by least
-    squares, and that map is taken out of it. What remains is the deformation beyond a
-    uniform stretch, rotation and shear, and the scaling brings it back to the units of the
-    points, so that the identity warp gives the positions themselves.
+    The warp is of the labels, which at the first image are the positions. The scaling
+    brings the warp back to the units of the points, so that a warp that moves nothing
+    gives the positions themselves.
     """
     scaling = gp.flow.scaling
     first = scalar.frames(0).points
     XY = scaling(first.TXY)[:, 1:]
     with torch.no_grad():
         warped = gp.warp(XY)
-    # The affine map `warped = XY @ matrix + offset` nearest the warp, by least squares.
-    ones = torch.ones(len(XY), 1)
-    fit = torch.linalg.lstsq(torch.cat((XY, ones), dim=-1), warped).solution
-    matrix = fit[:2]
-    offset = fit[2]
-    deformed = torch.linalg.solve(matrix.T, (warped - offset).T).T
-    coordinates = scaling.center + scaling.length_scale * deformed
+    coordinates = scaling.center + scaling.length_scale * warped
     return coordinates.unflatten(0, first.grid[1:])
 
 
@@ -478,12 +476,12 @@ def figure_covariance(labels, scalars, gps):
     case drawn. A case is one row.
 
     The first column draws the standard deviation of the scalar at the first image, as an
-    image on the map with its own color scale below it. The second draws the warp as a
-    curvilinear grid over the whole region: the lines where each coordinate of the warp,
-    less its affine part, is at one of evenly spaced levels, so a square grid twisted
-    within the plane. The third draws the flow at the last image in the same way, with
-    nothing taken out of it: the grid of the first image, where the flow has carried it.
-    Each panel is under the time of its image. Return the figure.
+    image on the map with its own color scale below it. The second draws the warp at the
+    first image, and the third the flow at the last image, each as the grid of the level
+    sets of its two coordinates over the whole region: the lines where a coordinate is at
+    one of equally spaced levels, so a square grid deformed within the plane. The grid of
+    the flow is that of the first image, where the flow has carried it. Each panel is under
+    the time of its image. Return the figure.
     """
     rows = len(scalars)
     with matplotlib.rc_context(plot.STYLE):
@@ -531,12 +529,35 @@ def figure_covariance(labels, scalars, gps):
                 fontweight="semibold",
             )
 
+            # Both grids start at the corner of the region, with the step that gives
+            # GRID_LINES lines across its longer side. These depend on no time, so a line
+            # of the flow is the same line of the first image at whatever time it is drawn.
+            left, right, bottom, top = extent
+            origin = [left, bottom]
+            spacing = max(right - left, top - bottom) / (GRID_LINES + 1)
+
             # The warp is of the labels, which are the positions at the first image.
             coordinates = warp_coordinates(gp, scalar)
-            plot.draw_grid(axes[row, 1], scalar.points, first_time, extent, coordinates)
+            plot.draw_grid(
+                axes[row, 1],
+                scalar.points,
+                first_time,
+                extent,
+                coordinates,
+                origin,
+                spacing,
+            )
 
             coordinates = flow_coordinates(gp, scalar)
-            plot.draw_grid(axes[row, 2], scalar.points, last_time, extent, coordinates)
+            plot.draw_grid(
+                axes[row, 2],
+                scalar.points,
+                last_time,
+                extent,
+                coordinates,
+                origin,
+                spacing,
+            )
         # The names of the columns, in bold above the first row. The gap, in points, leaves
         # room for the line with the time.
         names = ["Standard deviation", "Warp", "Flow"]
@@ -581,6 +602,7 @@ def write_fit(fit, pure):
         summary = {
             "label": shared.case_label(case),
             "time_lengthscale_hours": fitted["time_lengthscale_hours"],
+            "space_lengthscale_km": fitted["space_lengthscale_km"],
             "noise_variance": fitted["noise_variance"],
             "rms": wind.speed().rms(),
             "rmse": shared.rmse(estimate, wind),

@@ -69,8 +69,8 @@ def build_model(scalar, smoothness, time_lengthscale_hours, chosen):
     """Return the transport GP of a case as the settings `chosen` make it, before any fit.
 
     Its flow, warp and scale have the sizes of the settings, its kernel has `smoothness`,
-    its mean and variance are the scalar's, and its lengthscale of time starts at the
-    hours given.
+    its mean and variance are the scalar's, its lengthscale of time starts at the hours
+    given, and its lengthscale of space at that of the settings.
     """
     scaling = transport.Scaling(scalar.points)
     flow = transport.NeuralFlow(scaling, **chosen["FLOW"])
@@ -84,6 +84,7 @@ def build_model(scalar, smoothness, time_lengthscale_hours, chosen):
         mean=scalar.mean(),
         variance=scalar.variance(),
         time_lengthscale=time_lengthscale_hours * transport.HOUR,
+        space_lengthscale=chosen["COVARIANCE"]["space_lengthscale_km"] * transport.KM,
         noise_variance=chosen["COVARIANCE"]["noise_fraction"] * scalar.variance(),
     )
 
@@ -107,6 +108,7 @@ def fit_model(scalar, wind, smoothness, time_lengthscale_hours, chosen):
     fitted = {
         "smoothness": smoothness,
         "time_lengthscale_hours": gp.time_lengthscale / transport.HOUR,
+        "space_lengthscale_km": gp.space_lengthscale / transport.KM,
         "noise_variance": gp.noise_variance,
     }
     return gp, estimate, fitted

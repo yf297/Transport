@@ -4,7 +4,7 @@ import time
 
 import torch
 
-from ..units import HOUR
+from ..units import HOUR, KM
 
 # The rates fall by this factor when the likelihood has not improved for this many steps,
 # and the fit ends when its rates are below this fraction of their start.
@@ -30,6 +30,7 @@ def fit_scalar(
     lr_scale=0.03,
     lr_noise=0.01,
     lr_time=0.02,
+    lr_space=0.03,
     log_every=50,
     device="cpu",
 ):
@@ -38,14 +39,14 @@ def fit_scalar(
     The fit takes `steps` of Adam, numbered from 1, and every step fits every part. A step
     uses every point if `batch_size` is None, and otherwise about `batch_size` points: an
     equal share at every time, at positions drawn at random, afresh at each time. The
-    scalar has the same positions at every time, time by time. There are five learning
+    scalar has the same positions at every time, time by time. There are six learning
     rates: `lr_flow` for the flow, `lr_warp` for the warp, `lr_scale` for the scale,
-    `lr_noise` for the noise variance and `lr_time` for the lengthscale of time. All five
-    fall by `_PLATEAU_FACTOR` whenever the likelihood on the fixed batches below has not
-    improved for `_PLATEAU_PATIENCE` steps, and the steps end before `steps` once they are
-    below `_PLATEAU_FLOOR` of their start. The likelihood has improved when it is above its
-    best by `_PLATEAU_THRESHOLD`, and after a fall the rates hold for `_PLATEAU_COOLDOWN`
-    steps before the likelihood is watched again.
+    `lr_noise` for the noise variance, `lr_time` for the lengthscale of time and `lr_space`
+    for the lengthscale of space. All six fall by `_PLATEAU_FACTOR` whenever the likelihood
+    on the fixed batches below has not improved for `_PLATEAU_PATIENCE` steps, and the steps
+    end before `steps` once they are below `_PLATEAU_FLOOR` of their start. The likelihood
+    has improved when it is above its best by `_PLATEAU_THRESHOLD`, and after a fall the
+    rates hold for `_PLATEAU_COOLDOWN` steps before the likelihood is watched again.
 
     Every `log_every` steps the fit is reported, with the time since it started, the log
     likelihood per point averaged over `_FIXED_BATCHES` batches drawn before the fit and
@@ -73,6 +74,7 @@ def fit_scalar(
 
     noise_parameters = list(gp.likelihood.parameters())
     time_parameters = [gp.log_time_lengthscale]
+    space_parameters = [gp.log_space_lengthscale]
     optimizer = torch.optim.Adam(
         [
             {"params": gp.flow.parameters(), "lr": lr_flow},
@@ -80,6 +82,7 @@ def fit_scalar(
             {"params": gp.scale.parameters(), "lr": lr_scale},
             {"params": noise_parameters, "lr": lr_noise},
             {"params": time_parameters, "lr": lr_time},
+            {"params": space_parameters, "lr": lr_space},
         ]
     )
     # Every rate falls by the factor whenever the likelihood on the fixed batches has not
@@ -152,7 +155,7 @@ def _likelihood(gp, TXY, Z, batches):
 
 
 def _report_gp(gp, scalar):
-    """Print the lengthscale of time and the noise fraction.
+    """Print the lengthscales of time and of space, and the noise fraction.
 
     The noise fraction is the variance of the noise over that of the signal, the same at
     every point.
@@ -161,6 +164,10 @@ def _report_gp(gp, scalar):
     if scalar.points.time_units == "s":
         time = _quantity(gp.time_lengthscale / HOUR, "hours")
     print(f"  Lengthscale in time: {time}")
+    space = _quantity(gp.space_lengthscale, scalar.points.length_units)
+    if scalar.points.length_units == "m":
+        space = _quantity(gp.space_lengthscale / KM, "km")
+    print(f"  Lengthscale in space: {space}")
     print(f"  Noise fraction: {gp.likelihood.noise.item():.4g}")
 
 

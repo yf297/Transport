@@ -30,10 +30,9 @@ _MAP = {
 }
 # The color of the arrows of a reference velocity.
 ARROW_COLOR = "#22d3ee"
-# The color and width of the lines of a deformation grid, and the number of lines each way.
+# The color and width of the lines of a deformation grid.
 GRID_COLOR = "#e2e8f0"
 _GRID_WIDTH = 0.45
-_GRID_LINES = 15
 # The width of an arrow's shaft, as a fraction of the panel's width.
 _ARROW_WIDTH = 0.0051
 # An arrow at this speed is this fraction of the panel's width long.
@@ -129,32 +128,35 @@ def draw_velocity(ax, velocity, time, extent, color):
     )
 
 
-def draw_grid(ax, points, label, extent, coordinates):
+def draw_grid(ax, points, label, extent, coordinates, origin, spacing):
     """Draw two coordinates on a map as the grid of their level sets, under `label`.
 
     `coordinates (n_y, n_x, 2)` are the coordinates at the points of the first frame of
-    `points`, a grid of n_y rows of n_x points with x varying fastest, in the units of the
-    points. A line is drawn where each coordinate is at one of `_GRID_LINES` levels, evenly
-    spaced across the region, so the lines cover the whole region and show the coordinates
-    as a Cartesian grid twisted within the plane. `extent` is the region of the map, as
-    `map_extent` returns it. Return the two sets of lines.
+    `points`, a grid of n_y rows of n_x points with x varying fastest. A line is drawn
+    wherever a coordinate is a whole number of `spacing` from its `origin`, at every such
+    level it reaches in the region. So the lines cover the whole region, and show the
+    coordinates as a square grid deformed within the plane. `origin` holds one value for
+    each coordinate. `extent` is the region of the map, as `map_extent` returns it. Return
+    the two sets of lines.
     """
     _panel(ax, points, label, extent)
     first = points.frames(0)
     n_x = first.grid[2]
     x = first.XY[:n_x, 0].numpy()
     y = first.XY[::n_x, 1].numpy()
-    left, right, bottom, top = extent
     drawn = []
-    for which, (start, stop) in enumerate(((left, right), (bottom, top))):
-        # The levels stay inside the region, so no line runs along its edge.
-        levels = np.linspace(start, stop, _GRID_LINES + 2)[1:-1]
+    for which in range(2):
+        values = coordinates[:, :, which].numpy()
+        # The levels the coordinate reaches in the region, in steps from its origin.
+        lowest = np.ceil((values.min() - origin[which]) / spacing)
+        highest = np.floor((values.max() - origin[which]) / spacing)
+        levels = origin[which] + spacing * np.arange(lowest, highest + 1)
         # Called on the plain Matplotlib axes, so that Cartopy does not transform the lines.
         lines = matplotlib.axes.Axes.contour(
             ax,
             x,
             y,
-            coordinates[:, :, which].numpy(),
+            values,
             levels=levels,
             colors=GRID_COLOR,
             linewidths=_GRID_WIDTH,

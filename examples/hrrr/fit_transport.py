@@ -19,27 +19,30 @@ from helpers import draw
 from helpers import shared
 
 # The sizes of the networks of the flow, the warp and the scale.
-FLOW = {"hidden": 32, "depth": 2, "n_blocks": 6}
-WARP = {"hidden": 32, "depth": 2, "n_blocks": 3}
+FLOW = {"hidden": 32, "depth": 2, "n_blocks": 10}
+WARP = {"hidden": 16, "depth": 2, "n_blocks": 10}
 SCALE = {"hidden": 32, "depth": 2}
 # The smoothness of the kernel, which a case may replace with its own in cases.py, and the
 # values at which the fit starts.
 COVARIANCE = {
     "smoothness": 1.5,
     "time_lengthscale_hours": 8,
+    "space_lengthscale_km": 125,
     # Starting noise variance, as a fraction of the variance.
     "noise_fraction": 0.05,
 }
 FIT = {
     # Points drawn at every step, shared equally among the images, at positions drawn
     # afresh in each. None fits all the points at every step.
-    "batch_size": 6000,
+    "batch_size": 5000,
     "steps": 1000,
     "lr_flow": 0.005,
     "lr_warp": 0.005,
     "lr_scale": 0.03,
     "lr_noise": 0.01,
     "lr_time": 0.02,
+    # The lengthscale of space has the rate of the scale, for now.
+    "lr_space": 0.03,
     "log_every": 25,
 }
 SEED = 0
