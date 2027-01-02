@@ -7,16 +7,14 @@ import torch
 from ..units import HOUR
 
 # The rates fall by this factor when the likelihood has not improved for this many steps,
-# and a stage ends when its rates are below this fraction of their start.
-_PLATEAU_FACTOR = 0.75
+# and the fit ends when its rates are below this fraction of their start.
+_PLATEAU_FACTOR = 0.7
 _PLATEAU_PATIENCE = 10
 _PLATEAU_FLOOR = 0.01
 # After a fall, this many steps pass before the likelihood is watched again.
-_PLATEAU_COOLDOWN = 10
+_PLATEAU_COOLDOWN = 2
 # The likelihood per point has improved when it is above its best by this much.
 _PLATEAU_THRESHOLD = 1e-3
-# After the first steps, the warp and the scale train at this fraction of their rates.
-_LATER_FRACTION = 0.5
 # The number of batches drawn before the fit and kept, on which the likelihood is followed.
 _FIXED_BATCHES = 5
 
@@ -26,39 +24,28 @@ def fit_scalar(
     scalar,
     reference=None,
     batch_size=None,
-    first_steps=0,
     steps=100,
-    lr_flow=0.003,
-    lr_warp=0.003,
-    lr_scale=0.02,
-    lr_noise=0.02,
-    lr_time=0.01,
+    lr_flow=0.005,
+    lr_warp=0.005,
+    lr_scale=0.03,
+    lr_noise=0.01,
+    lr_time=0.02,
     log_every=50,
     device="cpu",
 ):
     """Fit the flow, the warp, the scale and the noise of `gp` to a scalar by maximum likelihood.
 
-    The fit takes `first_steps` of Adam on the first image alone, then `steps` on every
-    image, each numbered from 1. The first steps fit the warp and the scale, at rates
-    `lr_warp` and `lr_scale`, where the flow is the identity; 0 skips them. Those rates
+    The fit takes `steps` of Adam, numbered from 1, and every step fits every part. A step
+    uses every point if `batch_size` is None, and otherwise about `batch_size` points: an
+    equal share at every time, at positions drawn at random, afresh at each time. The
+    scalar has the same positions at every time, time by time. There are five learning
+    rates: `lr_flow` for the flow, `lr_warp` for the warp, `lr_scale` for the scale,
+    `lr_noise` for the noise variance and `lr_time` for the lengthscale of time. All five
     fall by `_PLATEAU_FACTOR` whenever the likelihood on the fixed batches below has not
-    improved for `_PLATEAU_PATIENCE` steps, and the first steps end before `first_steps`
-    once they are below `_PLATEAU_FLOOR` of their start. A first step uses every point of
-    the first image if `batch_size` is None, and otherwise `batch_size` of its points,
-    drawn at random at each step.
-
-    The steps after fit every part. Each uses every point if `batch_size` is None, and
-    otherwise about `batch_size` points: an equal share at every time, at positions drawn
-    at random, afresh at each time. The scalar has the same positions at every time, time
-    by time. There are five learning rates: `lr_flow` for the flow, `lr_warp` for the
-    warp, `lr_scale` for the scale, `lr_noise` for the noise variance and `lr_time` for
-    the lengthscale of time. After first steps, the warp and the scale continue at
-    `_LATER_FRACTION` of their rates, with the moments of Adam they had. All five fall by
-    `_PLATEAU_FACTOR` whenever the likelihood on the fixed batches has not improved for
-    `_PLATEAU_PATIENCE` steps, and the steps end before `steps` once they are below
-    `_PLATEAU_FLOOR` of their start. The likelihood has improved when it is above its best
-    by `_PLATEAU_THRESHOLD`, and after a fall the rates hold for `_PLATEAU_COOLDOWN` steps
-    before the likelihood is watched again.
+    improved for `_PLATEAU_PATIENCE` steps, and the steps end before `steps` once they are
+    below `_PLATEAU_FLOOR` of their start. The likelihood has improved when it is above its
+    best by `_PLATEAU_THRESHOLD`, and after a fall the rates hold for `_PLATEAU_COOLDOWN`
+    steps before the likelihood is watched again.
 
     Every `log_every` steps the fit is reported, with the time since it started, the log
     likelihood per point averaged over `_FIXED_BATCHES` batches drawn before the fit and
@@ -71,69 +58,18 @@ def fit_scalar(
     gp.train()
     TXY = gp.flow.scaling(scalar.points.TXY.to(device))
     Z = gp.standardize(scalar.values).to(device)
-    # The points are time by time, so a position has the same row within every time, and
-    # the first image holds the first rows.
+    # The points are time by time, so a position has the same row within every time.
     n_times = len(scalar.points.T.unique())
     n_positions = len(Z) // n_times
     first_rows = torch.arange(n_times) * n_positions
     # The batches the likelihood is followed on: every point when every step uses every
     # point, and otherwise batches drawn like a step's and kept.
     fixed = [torch.arange(len(Z), device=device)]
-    fixed_first = [torch.arange(n_positions, device=device)]
     if batch_size is not None:
         per_time = round(batch_size / n_times)
         fixed = []
-        fixed_first = []
         for _ in range(_FIXED_BATCHES):
             fixed.append(_draw_batch(n_times, n_positions, first_rows, per_time).to(device))
-            fixed_first.append(_draw_batch(1, n_positions, first_rows, batch_size).to(device))
-
-    if first_steps > 0:
-        first = torch.optim.Adam(
-            [
-                {"params": gp.warp.parameters(), "lr": lr_warp},
-                {"params": gp.scale.parameters(), "lr": lr_scale},
-            ]
-        )
-        # The rates fall by the factor whenever the likelihood on the fixed batches has
-        # not improved for the patience, and the first steps end once they are below the
-        # floor.
-        plateau = torch.optim.lr_scheduler.ReduceLROnPlateau(
-            first,
-            factor=_PLATEAU_FACTOR,
-            patience=_PLATEAU_PATIENCE,
-            threshold=_PLATEAU_THRESHOLD,
-            threshold_mode="abs",
-            cooldown=_PLATEAU_COOLDOWN,
-        )
-        header = f"Fitting the warp and the scale on the first image, {first_steps} steps at most"
-        print(header, flush=True)
-        started = time.perf_counter()
-        for step in range(1, first_steps + 1):
-            first.zero_grad()
-            if batch_size is None:
-                loss = gp.loss(TXY[:n_positions], Z[:n_positions])
-            else:
-                batch = _draw_batch(1, n_positions, first_rows, batch_size).to(device)
-                loss = gp.loss(TXY[batch], Z[batch])
-            loss.backward()
-            first.step()
-            likelihood = _likelihood(gp, TXY, Z, fixed_first)
-            plateau.step(-likelihood)
-            fraction = first.param_groups[0]["lr"] / lr_warp
-            ended = fraction < _PLATEAU_FLOOR
-
-            if log_every and (step % log_every == 0 or step == first_steps or ended):
-                elapsed = time.perf_counter() - started
-                print(f"First step {step}, {elapsed:.0f} s")
-                print(f"  Log likelihood per point on the fixed batches: {likelihood:.5g}")
-                print(f"  Rates at {fraction:.3g} of their start")
-                _report_gp(gp, scalar)
-                print(flush=True)
-            if ended:
-                break
-        lr_warp = _LATER_FRACTION * lr_warp
-        lr_scale = _LATER_FRACTION * lr_scale
 
     noise_parameters = list(gp.likelihood.parameters())
     time_parameters = [gp.log_time_lengthscale]
@@ -146,11 +82,6 @@ def fit_scalar(
             {"params": time_parameters, "lr": lr_time},
         ]
     )
-    if first_steps > 0:
-        # The warp and the scale keep their moments from the first steps, so their first
-        # steps here are sized by those rather than by one gradient.
-        for parameter in list(gp.warp.parameters()) + list(gp.scale.parameters()):
-            optimizer.state[parameter] = first.state[parameter]
     # Every rate falls by the factor whenever the likelihood on the fixed batches has not
     # improved for the patience.
     plateau = torch.optim.lr_scheduler.ReduceLROnPlateau(
