@@ -9,8 +9,7 @@ resolve from this folder.
 The drift model of Sahoo, Guinness and Reich, a baseline for the transport model.
 
 - `drift.py` was `transport/baselines/drift.py`, exported as `transport.Drift`.
-- `fit_drift.py` was `fit_drift.py` in the example's folder, `examples/hrrr/` at the time
-  and `examples/weather/` now.
+- `fit_drift.py` was `fit_drift.py` in the example's folder, `examples/hrrr/`.
 - `comparison.py` is the example's `comparison.py` as it was with the drift model: the
   `--drift` flag, `drift_methods`, and the drift lanes and legend of the figure.
 
