@@ -1,4 +1,4 @@
-"""HRRR forecasts via Herbie: dew point or water vapor, and wind, at any pressure level."""
+"""HRRR forecasts via Herbie: the dew point and the wind, at any pressure level."""
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -19,28 +19,18 @@ LAMBERT = ccrs.LambertConformal(
     globe=ccrs.Globe(semimajor_axis=6371229, semiminor_axis=6371229),
 )
 
-# The name of each scalar in the HRRR files, and then in the loaded dataset.
-_SCALARS = {
-    "dewpoint": ("DPT", "dpt"),
-    "water_vapor": ("SPFH", "q"),
-}
 
-
-def load(date, lead, hours, level, center, width, height, variable="dewpoint"):
-    """Load a scalar and the wind at `date` and at every hour after it for `hours` hours.
+def load(date, lead, hours, level, center, width, height):
+    """Load the dew point and the wind at `date` and at every hour after it for `hours` hours.
 
     Every frame is a forecast of one run, the one that started `lead` hours before `date`.
     HRRR starts a run every hour. With a `lead` of 0 the first frame is the analysis of
     the run, its starting state. Both samples are on one grid, every point of HRRR's grid in
     a rectangle `width` km wide and `height` km high centered on `center` (longitude,
-    latitude), with its sides along the grid's axes. A sample is thinned
-    with `grid_subsample(factor)`. `level` is in millibars. `variable` is "dewpoint" or
-    "water_vapor", the specific humidity in grams of water vapor per kilogram of air.
+    latitude), with its sides along the grid's axes. `level` is in millibars.
     """
-    file_name, dataset_name = _SCALARS[variable]
-
-    # The pressure-level product holds both scalars and the wind at each level.
-    search = f":(?:{file_name}|UGRD|VGRD):{level} mb:"
+    # The pressure-level product holds the dew point and the wind at each level.
+    search = f":(?:DPT|UGRD|VGRD):{level} mb:"
     run = pd.Timestamp(date) - pd.Timedelta(hours=lead)
     # The files of the frames are fetched at the same time.
     with ThreadPoolExecutor(hours + 1) as executor:
@@ -74,25 +64,23 @@ def load(date, lead, hours, level, center, width, height, variable="dewpoint"):
     T = torch.arange(hours + 1, dtype=torch.float32) * HOUR
     x = _tensor(ds.x.values)
     y = _tensor(ds.y.values)
+    # One row per grid point per time, with x varying fastest.
+    grid_T, grid_y, grid_x = torch.meshgrid(T, y, x, indexing="ij")
+    TXY = torch.stack((grid_T, grid_x, grid_y), dim=-1).flatten(0, 2)
     # Times count from `date`, which the points remember.
-    points = Points.from_grid(
-        T,
-        x,
-        y,
+    points = Points(
+        TXY,
         time_units="s",
         length_units="m",
         proj=LAMBERT,
+        grid=(len(T), len(y), len(x)),
         origin=pd.Timestamp(date),
     )
-    Z = _tensor(ds[dataset_name].values).reshape(-1)
+    Z = _tensor(ds.dpt.values).reshape(-1)
     u = _tensor(ds.u.values)
     v = _tensor(ds.v.values)
     UV = torch.stack((u, v), dim=-1).reshape(-1, 2)
-    Z_units = readable_units(ds[dataset_name].attrs.get("units"))
-    if variable == "water_vapor":
-        # The files use kg/kg, whose values are too small to read or fit easily.
-        Z = 1000 * Z
-        Z_units = "g/kg"
+    Z_units = readable_units(ds.dpt.attrs.get("units"))
     UV_units = readable_units(ds.u.attrs.get("units"))
     scalar = ScalarSample(points, Z, Z_units)
     wind = VelocitySample(points, UV, UV_units)

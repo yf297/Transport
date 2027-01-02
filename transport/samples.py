@@ -4,16 +4,14 @@ import datetime
 
 import torch
 
-from .units import HOUR
-
 
 class Points:
     """Rows of (time, x, y), kept as `TXY (N, 3)` in float32 on the CPU.
 
-    `time_units` and `length_units` are text such as "s" and "m", `proj` is the map
-    projection and `origin` the UTC time of time zero. Each is None when there is none, as
-    for synthetic data. A regular grid has `grid` (n_times, n_y, n_x), with x varying
-    fastest.
+    `time_units` and `length_units` name the units of the times and positions, such as
+    "s" and "m", `proj` is the map projection and `origin` the UTC time of the first
+    frame. Synthetic data have none of these, and leave them None. A regular grid has
+    `grid` (n_times, n_y, n_x), with x varying fastest.
     """
 
     def __init__(
@@ -31,29 +29,6 @@ class Points:
         self.proj = proj
         self.grid = grid
         self.origin = origin
-
-    @classmethod
-    def from_grid(
-        cls,
-        T,
-        x,
-        y,
-        time_units=None,
-        length_units=None,
-        proj=None,
-        origin=None,
-    ):
-        """Build the regular grid of every time in `T` with every (x, y) pair."""
-        grid_T, grid_y, grid_x = torch.meshgrid(T, y, x, indexing="ij")
-        TXY = torch.stack((grid_T, grid_x, grid_y), dim=-1).flatten(0, 2)
-        return cls(
-            TXY,
-            time_units=time_units,
-            length_units=length_units,
-            proj=proj,
-            grid=(len(T), len(y), len(x)),
-            origin=origin,
-        )
 
     @property
     def T(self):
@@ -128,27 +103,19 @@ class Points:
             grid = (len(TXY[:, 0].unique()), self.grid[1], self.grid[2])
         return self.replace(TXY, grid)
 
-    def grid_subsample(self, factor):
-        """Keep every `factor`-th grid point along x and y."""
-        TXY = self.TXY.unflatten(0, self.grid)[:, ::factor, ::factor]
-        grid = tuple(TXY.shape[:3])
-        return self.replace(TXY.flatten(0, 2), grid)
-
     def time_label(self, time):
-        """Return the text for `time`: the UTC clock time, the hour, or the bare number."""
+        """Return the text for `time`: the UTC clock time, or the bare number."""
         if self.origin is not None:
             # Rounding absorbs the float32 error in the seconds.
             moment = self.origin + datetime.timedelta(seconds=round(time))
             return moment.strftime("%H:%M UTC")
-        if self.time_units == "s":
-            return f"hour {round(time / HOUR, 2):g}"
         return f"t = {time:g}"
 
 
 class Sample:
     """Values at points, with `values[i]` at `points.TXY[i]`.
 
-    `units` is text such as "K" or "m/s", or None for synthetic data.
+    `units` names the units of the values, such as "K" or "m/s"; synthetic data have none.
     """
 
     def __init__(self, points, values, units):
@@ -181,12 +148,6 @@ class Sample:
         """Keep the chosen frames, numbered as in `Points.frames`."""
         inside = self.points.in_frames(times)
         return self.replace(self.points.frames(times), self.values[inside])
-
-    def grid_subsample(self, factor):
-        """Keep every `factor`-th grid point along x and y."""
-        points = self.points.grid_subsample(factor)
-        values = self.values.unflatten(0, self.points.grid)[:, ::factor, ::factor]
-        return self.replace(points, values.flatten(0, 2))
 
 
 class ScalarSample(Sample):

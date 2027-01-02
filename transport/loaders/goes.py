@@ -26,11 +26,11 @@ def load(date, hours, band, center, width, height, every=6):
     the rectangle covers more ground than its sides say.
 
     The imagery keeps every `every`-th CONUS frame, which are 5 minutes apart, on its 2 km
-    pixels: thin it with `imagery.grid_subsample(factor)`. The winds are the DMW vectors
-    inside the square at each kept frame time, on scattered points. Their values are as
-    published, the wind relative to the ground toward the east and the north, so they are
-    not velocities in the projection: see `ground_velocity` and `projected_velocity`. Only
-    the files of the kept frames are downloaded.
+    pixels. The winds are the DMW vectors inside the square at each kept frame time, on
+    scattered points. Their values are as published, the wind relative to the ground toward
+    the east and the north, so they are not velocities in the projection: see
+    `ground_velocity` and `projected_velocity`. Only the files of the kept frames are
+    downloaded.
     """
     start = pd.Timestamp(date)
     end = start + pd.Timedelta(hours=hours, minutes=5)
@@ -57,13 +57,15 @@ def load(date, hours, band, center, width, height, every=6):
     ds = ds.sel(x=slice(left, right), y=slice(top, bottom))
     x = _tensor(ds.x.values)
     y = _tensor(ds.y.values)
-    points = Points.from_grid(
-        T,
-        x,
-        y,
+    # One row per grid point per time, with x varying fastest.
+    grid_T, grid_y, grid_x = torch.meshgrid(T, y, x, indexing="ij")
+    TXY = torch.stack((grid_T, grid_x, grid_y), dim=-1).flatten(0, 2)
+    points = Points(
+        TXY,
         time_units="s",
         length_units="m",
         proj=proj,
+        grid=(len(T), len(y), len(x)),
         origin=start,
     )
     Z = _tensor(ds.CMI.values).reshape(-1)
